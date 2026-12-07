@@ -15,6 +15,7 @@
 ## Global Constraints
 
 - Go 1.27 or newer. `CGO_ENABLED=0` must build and test green — no `mattn/go-sqlite3`, no native vector libraries.
+- The race detector needs cgo, so `-race` runs are a separate `CGO_ENABLED=1` pass. The CGO-free rule is about what we ship, not about how we test.
 - Phase 1's only direct dependencies are `github.com/google/jsonschema-go` and `modernc.org/sqlite`. Anything else needs a reason.
 - Streaming only: every provider call returns a channel; a non-streaming call is a stream of one chunk.
 - No tool schema may contain `$ref` or a union `type` — provider strict modes reject both.
@@ -22,6 +23,7 @@
 - Thinking-block content round-trips to the provider **verbatim**, signature included.
 - Server-supplied MCP annotations never grant permission.
 - Keep code comments few and short; explain in the commit message or the docs instead.
+- Go packages sit at the repository root, one per concept, so an import reads `ergon/agent`. A wrapper directory such as `src/` cannot be added without appearing in every import path, because import paths follow the directory tree from `go.mod`. Non-code material lives under `docs/`.
 
 ## Review Focus
 
@@ -122,8 +124,8 @@ One goroutine per `Stream`, a buffered channel, closed on every exit path, and e
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `CGO_ENABLED=0 go test ./model/ -v -race`
-Expected: PASS, no race.
+Run: `CGO_ENABLED=0 go test ./model/ -v` then `CGO_ENABLED=1 go test ./model/ -race`
+Expected: PASS both times, no race.
 
 - [ ] **Step 7: Commit**
 
@@ -134,64 +136,35 @@ git commit -m "feat(model): provider seam, content-block messages, scripted fake
 
 ---
 
-### Task 2: The Anthropic provider
+### Task 2: The Anthropic provider — DONE
+
+**Decision changed during implementation:** this uses Anthropic's official Go SDK rather than hand-rolled HTTP and SSE. The reference design does the same — agno imports the official `anthropic` Python package (and reaches into its private streaming internals), while keeping it out of the base install as the optional extra `agno[anthropic]`. Go has no extras; the equivalent, if the weight ever becomes a problem, is to move `provider/anthropic` into its own module, which changes how it is fetched but not a single import path.
+
+What that bought: `Message.Accumulate` reassembles tool-call arguments from `input_json_delta` fragments, and Anthropic owns every future wire change — adaptive thinking, refusal stop reasons, fallbacks, eager input streaming.
+
+What it cost, measured: a binary that imports the provider is 11 MB against 3.2 MB for one that does not, and 17 indirect dependencies land in `go.mod`. Go's linker prunes the unused ones, so only code that actually imports the provider pays the size. One irony worth knowing: the SDK depends on `invopop/jsonschema`, the reflector we rejected, so both are now in the graph.
 
 **Files:**
-- Create: `model/anthropic.go`, `model/sse.go`
-- Test: `model/anthropic_test.go`
+- Created: `provider/anthropic/anthropic.go`
+- Test: `provider/anthropic/anthropic_test.go` (10 tests, no API key needed — every one runs against an `httptest` server serving canned SSE)
 
-**Interfaces:**
-- Consumes: Task 1's `Request`, `Chunk`, `Message`, `Block`, `Provider`.
-- Produces: `model.NewAnthropic(key string) *Anthropic` with fields `APIKey`, `BaseURL`, `Client *http.Client`; `model.DefaultAnthropicModel` constant.
+**Produces:** `anthropic.New(opts ...option.RequestOption) *anthropic.Client` satisfying `model.Provider`; `anthropic.DefaultModel` (`claude-opus-5`); `anthropic.DefaultMaxTokens` (64000).
 
-- [ ] **Step 1: Write the failing tests against an `httptest` server**
+**Two model-package changes this task forced:**
+- `model.ChunkError` with a `Chunk.Err` field. A stream can fail after it has started, and without this the agent reported a truncated answer as success.
+- The run loop now treats a stream that ends with neither `ChunkDone` nor `ChunkError` as a failure, because a truncated body is not an answer.
 
-```go
-func TestStreamDecodesTextDeltas(t *testing.T)
-//   serve a canned SSE body; expect ChunkText "Hel","lo" then ChunkDone{Stop:"end_turn"}
+**Design notes:**
+- `Stream` pulls the first SSE event synchronously, so a 401 or 429 is returned as an error rather than becoming a channel that closes with nothing in it.
+- A tool call is emitted at `content_block_stop`, never at `content_block_start` — before the block closes its arguments are incomplete.
+- A thinking block's signature is passed back verbatim; reasoning models reject the turn otherwise.
+- A `RoleTool` message becomes a `user` turn carrying `tool_result` blocks, which is how the wire represents it.
+- `additionalProperties` and `required` survive the trip into the SDK's `ToolInputSchemaParam` via `ExtraFields`.
+- An image block returns an error rather than being silently dropped.
 
-func TestStreamAccumulatesToolCallFromInputJSONDeltas(t *testing.T)
-//   content_block_start(tool_use) + three input_json_delta fragments + content_block_stop
-//   expect exactly one ChunkToolCall whose Args unmarshal to the reassembled object
+**Verification run:** `CGO_ENABLED=0 go test ./... ` and `CGO_ENABLED=1 go test ./... -race`, both green; `vet`, `gofmt`, `go mod tidy` clean. Mutation-checked: dropping the signature, emitting tool calls at block start, and dropping `additionalProperties` each break exactly the test that should catch them.
 
-func TestToolCallWithNoInputDeltasGetsEmptyObject(t *testing.T)
-//   a tool_use block that closes with no fragments must yield Args == {} , not invalid JSON
-
-func TestThinkingBlockGoesOutWithSignature(t *testing.T)
-//   build a Request whose history holds a thinking block; assert the request body
-//   contains the signature verbatim
-
-func TestNon200ReturnsErrorNotStream(t *testing.T)
-//   a 429 body must come back as an error from Stream, not a channel that closes silently
-
-func TestSplitSSELineLongerThanDefaultBuffer(t *testing.T)
-//   a single data: line over 64 KiB must decode, not error — long tool arguments hit this
-```
-
-- [ ] **Step 2: Run tests to verify they fail**
-
-Run: `go test ./model/ -run TestStream -v`
-Expected: FAIL — `NewAnthropic` undefined.
-
-- [ ] **Step 3: Implement the request builder**
-
-`payload` maps blocks to wire content: `BlockText`→`text`, `BlockThinking`→`thinking` with `signature` passed through unchanged, `BlockToolUse`→`tool_use`, `BlockToolResult`→`tool_result` with `is_error`, `BlockImage`→`image` with base64 `data`. A `RoleTool` message goes to the wire as a `user` message whose content is its tool-result blocks. Headers: `anthropic-version: 2023-06-01`, `x-api-key`, `accept: text/event-stream`.
-
-- [ ] **Step 4: Implement the SSE decoder in `model/sse.go`**
-
-`bufio.Scanner` with a 4 MiB max token so long `input_json_delta` lines do not fail. Track open `tool_use` blocks by index; accumulate `partial_json` and emit one `ChunkToolCall` only at `content_block_stop`. Read `input_tokens` from `message_start` and `output_tokens` from `message_delta`. Every send selects against `ctx.Done()`.
-
-- [ ] **Step 5: Run tests to verify they pass**
-
-Run: `CGO_ENABLED=0 go test ./model/ -v -race`
-Expected: PASS, no race.
-
-- [ ] **Step 6: Commit**
-
-```bash
-git add model/
-git commit -m "feat(model): anthropic provider over SSE"
-```
+**Not done here:** live verification against the real API, which needs a key in `ANTHROPIC_API_KEY`. Image blocks. Thinking configuration (`adaptive`, `display`, effort) — the request builder sends none, so the model's defaults apply.
 
 ---
 
@@ -491,8 +464,8 @@ Estimate tokens as `len(text)/4` — Phase 1 does not tokenise, and the spec doe
 
 - [ ] **Step 6: Run the agent tests to verify they pass**
 
-Run: `CGO_ENABLED=0 go test ./agent/ -v -race`
-Expected: PASS, no race reported.
+Run: `CGO_ENABLED=0 go test ./agent/ -v` then `CGO_ENABLED=1 go test ./agent/ -race`
+Expected: PASS both times, no race reported.
 
 - [ ] **Step 7: Commit**
 
@@ -594,7 +567,7 @@ An `Agent[Report]` with one typed tool, a SQLite store, instructions, printing e
 
 - [ ] **Step 4: Verify the whole phase**
 
-Run: `CGO_ENABLED=0 go build ./... && CGO_ENABLED=0 go test ./... -race && go vet ./... && gofmt -l . && go mod tidy && git diff --exit-code go.mod`
+Run: `CGO_ENABLED=0 go build ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=1 go test ./... -race && go vet ./... && gofmt -l . && go mod tidy && git diff --exit-code go.mod`
 Expected: build and tests PASS, no race, no vet output, `gofmt` lists nothing, `go.mod` unchanged by tidy.
 
 - [ ] **Step 5: Run it for real**
