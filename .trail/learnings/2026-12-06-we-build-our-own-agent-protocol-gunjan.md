@@ -12,6 +12,7 @@ touches:
   - docs/superpowers/plans/2026-12-05-phase-roadmap.md
   - docs/superpowers/plans/2026-12-05-phase-1-library-core.md
   - go.mod
+  - CONTRIBUTING.md
 ---
 
 ## Decided
@@ -38,6 +39,9 @@ Talk to Claude through Anthropic's official Go SDK, not hand-rolled HTTP and SSE
 The deciding evidence was the reference design: agno imports the official `anthropic` Python package, and leans on its private streaming internals, while keeping it out of the base install as an optional extra. A plain install of agno cannot reach any model at all — every provider is opt-in. That is the shape to copy, not the dependency-free purity we were about to invent.
 
 The vendor owns the wire format, which is the part that actually rots. Within the last year `budget_tokens` became a 400, thinking display silently flipped its default, forced tool use was removed, and `refusal` appeared as a stop reason. The SDK also reassembles tool-call arguments from streaming fragments, which was the fiddliest piece we would have written ourselves.
+The house style is few, short code comments, with the reasoning put in the commit message instead. Doc comments on exported identifiers are not covered by that rule. They are the library's public documentation: they are what `go doc` and pkg.go.dev show to someone deciding whether to use this, and they are the only explanation a consumer ever sees.
+
+So the linter's rule requiring a comment on every exported symbol stays on, and every exported type, function, method, constant block and error variable carries one. One line each, saying something a reader could not get from the name.
 
 ## Tried and ruled out
 - **Wire-compatibility with agno.** Rejected because parity is a moving target that widens faster than a small team can close it. Between agno 3.1.7 and 3.3.0 alone agno added ~69k lines; its database interface grew from 236 to 251 methods and its runtime from 62 to 98 routes. Chasing that means never shipping anything of our own.
@@ -61,6 +65,9 @@ Putting the provider in its own module right away, so its dependencies stay opt-
 A stream that fails after it has started used to be reported as success with a truncated answer. The run loop now requires a stream to end with either a done or an error chunk, and treats anything else as a failure.
 
 In the code: `provider/anthropic/anthropic.go`, with the decision and the measured costs written up under Task 2 of `docs/superpowers/plans/2026-12-05-phase-1-library-core.md`.
+Turning the rule off, on the grounds that the house style forbids comments. Rejected: it conflates two different things. The style rule exists to stop code being narrated line by line, not to leave the public surface undocumented.
+
+Writing the comments as restatements of the identifier, purely to satisfy the linter, is the other failure and is worse than having none. A comment that only repeats the name is noise that a reader has to filter.
 
 ## Watch out
 Breadth is deliberately capped: 2-3 implementations per extension point (providers, stores, toolkits), then enrich. A PR that adds a fourth provider before the first three are solid is working against the plan.
@@ -87,3 +94,6 @@ In the code: the rule is recorded in the Global Constraints of `docs/superpowers
 Weight is real but it is pay-per-use. A binary that imports the provider is 11 MB against 3.2 MB for one that does not, because the linker prunes what is unimported — so only code that actually calls Claude pays for it. The dependency graph, though, is inherited by everyone: 17 indirect entries, including an OpenTelemetry tree we never touch, and `invopop/jsonschema`, the reflector we deliberately rejected, which now rides in anyway.
 
 The same reasoning applies to the next provider. Take the vendor's SDK, and keep each one behind the `model.Provider` seam so no vendor's types leak past it.
+The distinction is position, not wording: a comment attached to an exported identifier is documentation and belongs; a comment inside a function body explaining how the code works almost always belongs in the commit message instead.
+
+In the code: the rule is configured in `.golangci.yml` under the revive settings, and the standard is written down in `CONTRIBUTING.md`.
