@@ -1,6 +1,3 @@
-// Package tool turns typed Go functions into tools a model can call, with their
-// JSON Schema reflected from the argument struct. Every tool declares what it
-// does - read, write or exec - and a Gate decides centrally what may run.
 package tool
 
 import (
@@ -10,26 +7,6 @@ import (
 
 	"github.com/GunjanPatel359/ergon/model"
 )
-
-// Class is what a tool does, which is what a Gate decides on. It is set by
-// whoever defines the tool, never by the model and never by a remote server.
-type Class uint8
-
-// What a tool does, from the Gate's point of view.
-const (
-	ClassRead Class = iota
-	ClassWrite
-	ClassExec
-)
-
-var classNames = []string{"read", "write", "exec"}
-
-func (c Class) String() string {
-	if int(c) < len(classNames) {
-		return classNames[c]
-	}
-	return fmt.Sprintf("Class(%d)", uint8(c))
-}
 
 // Handler runs a tool against raw JSON arguments from the model.
 type Handler func(ctx context.Context, args json.RawMessage) (string, error)

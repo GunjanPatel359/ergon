@@ -1,40 +1,10 @@
-// Package model is the provider seam: the vocabulary that every model backend
-// and the run loop share. Messages are lists of content blocks so a reasoning
-// model's thinking can round-trip with its signature intact, and every call
-// streams.
 package model
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 )
-
-// ToolCall is the model asking for a tool to run.
-type ToolCall struct {
-	ID   string          `json:"id"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args,omitempty"`
-}
-
-// ToolDef is a tool as offered to the model. Parameters is a JSON Schema
-// object: no $ref, no union types, or strict providers reject it.
-type ToolDef struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	Parameters  map[string]any `json:"parameters"`
-}
-
-// Request is one call to a provider.
-type Request struct {
-	Model       string
-	System      string
-	Messages    []Message
-	Tools       []ToolDef
-	MaxTokens   int
-	Temperature float64
-}
 
 // Usage is what a turn cost.
 type Usage struct {
@@ -98,11 +68,4 @@ type Chunk struct {
 	// Err is set on ChunkError. It does not marshal; a transport that needs to
 	// carry it across a wire sends its message as text.
 	Err error `json:"-"`
-}
-
-// Provider is a model backend. Every call streams; a non-streaming backend
-// returns a stream of one chunk.
-type Provider interface {
-	ID() string
-	Stream(ctx context.Context, req Request) (<-chan Chunk, error)
 }

@@ -2,41 +2,10 @@ package tool
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/GunjanPatel359/ergon/model"
 )
-
-// Errors a Call can fail with. Both are reported back to the model as a tool
-// result so it can correct itself.
-var (
-	ErrUnknownTool = errors.New("unknown tool")
-	ErrDenied      = errors.New("denied")
-)
-
-// Gate decides whether a call may run. It sees the tool's name and class, so a
-// policy can be as coarse as "no writes" or as fine as one name at a time.
-type Gate interface {
-	Allow(name string, class Class) error
-}
-
-// AllowAll permits every tool. Suitable for tests and trusted scripts.
-type AllowAll struct{}
-
-// Allow permits everything.
-func (AllowAll) Allow(string, Class) error { return nil }
-
-// ReadOnly permits reads and refuses everything else.
-type ReadOnly struct{}
-
-// Allow permits reads and refuses everything else.
-func (ReadOnly) Allow(name string, class Class) error {
-	if class == ClassRead {
-		return nil
-	}
-	return fmt.Errorf("%w: %q is a %s tool and this run is read-only", ErrDenied, name, class)
-}
 
 // Registry is the set of tools a run may use, behind a Gate. Every call goes
 // through Call, so nothing can reach a handler without passing the gate.
