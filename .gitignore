@@ -3,3 +3,6 @@
 /dist/
 /graft/
 /.idea/
+
+# trail's local cache
+/.trail/cache/
