@@ -22,24 +22,24 @@ var ErrStepBudget = errors.New("step budget exhausted")
 // still delivered.
 func (a *Agent) Run(ctx context.Context, input string) <-chan Event {
 	out := make(chan Event, 32)
-	go a.run(ctx, input, out)
+	go a.run(ctx, []model.Message{model.UserText(input)}, out)
 	return out
 }
 
-func (a *Agent) run(ctx context.Context, input string, out chan<- Event) {
+func (a *Agent) run(ctx context.Context, msgs []model.Message, out chan<- Event) {
 	defer close(out)
-	out <- a.loop(ctx, input, out)
+	e, _ := a.loop(ctx, msgs, out)
+	out <- e
 }
 
-// loop runs the conversation and returns the run's terminal event. It never
-// sends that event itself, so there is exactly one terminal event per run and
-// no path can end the run silently.
-func (a *Agent) loop(ctx context.Context, input string, out chan<- Event) Event {
+// loop runs the conversation and returns the run's terminal event, plus the
+// transcript as it stands. It never sends the terminal event itself, so there
+// is exactly one terminal event per run and no path can end the run silently.
+func (a *Agent) loop(ctx context.Context, msgs []model.Message, out chan<- Event) (Event, []model.Message) {
 	if !send(ctx, out, Event{Kind: RunStarted}) {
-		return Event{Kind: RunCancelled}
+		return Event{Kind: RunCancelled}, msgs
 	}
 
-	msgs := []model.Message{model.UserText(input)}
 	var defs []model.ToolDef
 	if a.cfg.Tools != nil {
 		defs = a.cfg.Tools.Defs()
@@ -56,7 +56,7 @@ func (a *Agent) loop(ctx context.Context, input string, out chan<- Event) Event 
 
 		chunks, err := a.cfg.Provider.Stream(ctx, req)
 		if err != nil {
-			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: %w", a.cfg.Provider.ID(), err)}
+			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: %w", a.cfg.Provider.ID(), err)}, msgs
 		}
 
 		var text strings.Builder
@@ -71,7 +71,7 @@ func (a *Agent) loop(ctx context.Context, input string, out chan<- Event) Event 
 				text.WriteString(c.Text)
 				if !send(ctx, out, Event{Kind: TextDelta, Step: step, Text: c.Text}) {
 					drain(chunks)
-					return Event{Kind: RunCancelled, Step: step}
+					return Event{Kind: RunCancelled, Step: step}, msgs
 				}
 			case model.ChunkToolCall:
 				if c.ToolCall != nil {
@@ -88,24 +88,24 @@ func (a *Agent) loop(ctx context.Context, input string, out chan<- Event) Event 
 		// Order matters: cancellation also ends a stream early, and it is not a
 		// provider failure.
 		if ctx.Err() != nil {
-			return Event{Kind: RunCancelled, Step: step}
+			return Event{Kind: RunCancelled, Step: step}, msgs
 		}
 		if streamErr != nil {
-			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: %w", a.cfg.Provider.ID(), streamErr)}
+			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: %w", a.cfg.Provider.ID(), streamErr)}, msgs
 		}
 		if !complete {
-			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: stream ended without finishing the turn", a.cfg.Provider.ID())}
+			return Event{Kind: RunError, Step: step, Err: fmt.Errorf("provider %s: stream ended without finishing the turn", a.cfg.Provider.ID())}, msgs
 		}
 
 		msgs = append(msgs, assistantMessage(text.String(), calls))
 
 		if len(calls) == 0 {
-			return Event{Kind: RunFinished, Step: step, Output: text.String(), Usage: usage}
+			return Event{Kind: RunFinished, Step: step, Output: text.String(), Usage: usage}, msgs
 		}
 
 		for _, c := range calls {
 			if !send(ctx, out, Event{Kind: ToolCallStarted, Step: step, Call: &c}) {
-				return Event{Kind: RunCancelled, Step: step}
+				return Event{Kind: RunCancelled, Step: step}, msgs
 			}
 
 			result, err := a.call(ctx, c)
@@ -117,13 +117,13 @@ func (a *Agent) loop(ctx context.Context, input string, out chan<- Event) Event 
 			}
 
 			if !send(ctx, out, Event{Kind: ToolCallFinished, Step: step, Call: &c, Result: result, IsError: isErr}) {
-				return Event{Kind: RunCancelled, Step: step}
+				return Event{Kind: RunCancelled, Step: step}, msgs
 			}
 			msgs = append(msgs, model.ToolResult(c.ID, result, isErr))
 		}
 	}
 
-	return Event{Kind: RunError, Step: a.cfg.MaxSteps, Err: fmt.Errorf("%w after %d steps", ErrStepBudget, a.cfg.MaxSteps)}
+	return Event{Kind: RunError, Step: a.cfg.MaxSteps, Err: fmt.Errorf("%w after %d steps", ErrStepBudget, a.cfg.MaxSteps)}, msgs
 }
 
 func (a *Agent) call(ctx context.Context, c model.ToolCall) (string, error) {

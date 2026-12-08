@@ -60,9 +60,17 @@ finished in 3 steps: Done - the sentence has eight words.
 
 ## Try it against Claude
 
+One question:
+
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 go run ./examples/live "how many words are in this sentence?"
+```
+
+Or a conversation that remembers what you said:
+
+```bash
+go run ./examples/chat
 ```
 
 ## Using it
@@ -130,7 +138,7 @@ agent/              the run loop and the event stream
 model/              the provider seam: messages, blocks, chunks
 tool/               typed tools, reflected schemas, the permission gate
 provider/anthropic/ Claude, over Anthropic's official Go SDK
-examples/           runnable: basic (no key needed) and live
+examples/           runnable: basic (no key needed), live, chat
 docs/superpowers/   the design spec and the phase plans
 ```
 
