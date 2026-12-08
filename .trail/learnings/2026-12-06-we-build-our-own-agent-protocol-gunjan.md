@@ -13,6 +13,7 @@ touches:
   - docs/superpowers/plans/2026-12-05-phase-1-library-core.md
   - go.mod
   - CONTRIBUTING.md
+  - README.md
 ---
 
 ## Decided
@@ -42,6 +43,13 @@ The vendor owns the wire format, which is the part that actually rots. Within th
 The house style is few, short code comments, with the reasoning put in the commit message instead. Doc comments on exported identifiers are not covered by that rule. They are the library's public documentation: they are what `go doc` and pkg.go.dev show to someone deciding whether to use this, and they are the only explanation a consumer ever sees.
 
 So the linter's rule requiring a comment on every exported symbol stays on, and every exported type, function, method, constant block and error variable carries one. One line each, saying something a reader could not get from the name.
+Cut every exported thing with no caller before touching the structure again.
+Readability complaints had been answered twice with a reshuffle (a `src/`
+folder, then one-file-per-topic) and neither helped, because the volume of
+speculative surface was the actual problem, not where it sat.
+
+The rule now lives in CONTRIBUTING: nothing ships unused. Serialisation,
+thinking blocks and image blocks come back when a test needs them.
 
 ## Tried and ruled out
 - **Wire-compatibility with agno.** Rejected because parity is a moving target that widens faster than a small team can close it. Between agno 3.1.7 and 3.3.0 alone agno added ~69k lines; its database interface grew from 236 to 251 methods and its runtime from 62 to 98 routes. Chasing that means never shipping anything of our own.
@@ -68,6 +76,8 @@ In the code: `provider/anthropic/anthropic.go`, with the decision and the measur
 Turning the rule off, on the grounds that the house style forbids comments. Rejected: it conflates two different things. The style rule exists to stop code being narrated line by line, not to leave the public surface undocumented.
 
 Writing the comments as restatements of the identifier, purely to satisfy the linter, is the other failure and is worse than having none. A comment that only repeats the name is noise that a reader has to filter.
+A `src/` directory: rejected outright, because Go derives import paths from the
+directory tree, so it would have put `src/` in the middle of every import.
 
 ## Watch out
 Breadth is deliberately capped: 2-3 implementations per extension point (providers, stores, toolkits), then enrich. A PR that adds a fourth provider before the first three are solid is working against the plan.
@@ -97,3 +107,24 @@ The same reasoning applies to the next provider. Take the vendor's SDK, and keep
 The distinction is position, not wording: a comment attached to an exported identifier is documentation and belongs; a comment inside a function body explaining how the code works almost always belongs in the commit message instead.
 
 In the code: the rule is configured in `.golangci.yml` under the revive settings, and the standard is written down in `CONTRIBUTING.md`.
+Measured against real Go libraries in the local module cache, by package count
+rather than opinion:
+
+- spf13/cobra: 6,121 lines, ONE package, 14 root files, command.go alone ~2,000 lines
+- charmbracelet/bubbletea: 4,843 lines, ONE package, 23 root files
+- charmbracelet/lipgloss: 3,773 lines, one root package + 3 small subpackages
+- none of the three use internal/
+- ergon at the time: 1,113 lines in FOUR packages
+
+A quarter of bubbletea's code and four times the packages. Reading one request
+meant hopping model -> tool -> agent -> provider/anthropic and holding four
+import prefixes in mind for a very small amount of code. Big files in one flat
+package are the Go norm for a library; many small packages are not.
+
+Collapsing model, tool and agent into a single root `ergon` package (keeping
+provider/anthropic as the only subpackage) is proposed and NOT yet decided.
+Do not re-measure this from memory; the numbers above came from
+$(go env GOMODCACHE).
+
+In the code: see CONTRIBUTING.md for the unused-surface rule, and the layout
+section of README.md for the current package list.
