@@ -2,8 +2,8 @@
 // and the run loop share.
 //
 // A conversation is a list of [Message], and a message is a list of [Block]
-// rather than a string, so a reasoning model's thinking can travel with the
-// provider signature that authenticates it.
+// rather than a string, because a turn can carry a tool call and its result
+// beside the text. Kinds arrive as the features that emit them need them.
 //
 // Every provider streams. [Provider.Stream] returns a channel of [Chunk], and a
 // backend that cannot stream returns a stream of one chunk, so there is no

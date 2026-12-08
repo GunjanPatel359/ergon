@@ -31,8 +31,9 @@ make lint
   backend returns a stream of one chunk. There is no second code path.
 - **No `$ref` and no union `type` in a tool schema.** Strict provider modes
   reject both.
-- **A thinking block's signature round-trips verbatim.** Reasoning models reject
-  a conversation whose thinking has been altered.
+- **Nothing ships unused.** No type, field or method lands before the code that
+  needs it. Speculative surface is the thing that makes a codebase unreadable,
+  and a reader cannot tell it apart from the parts that matter.
 - **Server-supplied annotations never grant permission.** A tool's `Class` is set
   by whoever defines it, never by the model and never by a remote server.
 - **Few, short code comments.** Explain the reasoning in the commit message, the

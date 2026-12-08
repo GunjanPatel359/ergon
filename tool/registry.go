@@ -42,15 +42,6 @@ func (r *Registry) Defs() []model.ToolDef {
 	return defs
 }
 
-// Lookup finds a tool by name without running it or consulting the gate.
-func (r *Registry) Lookup(name string) (Tool, bool) {
-	t, ok := r.tools[name]
-	return t, ok
-}
-
-// Len is how many tools are registered.
-func (r *Registry) Len() int { return len(r.order) }
-
 // Call runs one tool call, after the gate allows it. This is the only path to
 // a handler.
 func (r *Registry) Call(ctx context.Context, c model.ToolCall) (string, error) {

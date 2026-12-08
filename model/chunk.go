@@ -1,10 +1,6 @@
 package model
 
-import (
-	"encoding/json"
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // Usage is what a turn cost.
 type Usage struct {
@@ -30,28 +26,6 @@ func (k ChunkKind) String() string {
 		return chunkKindNames[k]
 	}
 	return fmt.Sprintf("ChunkKind(%d)", uint8(k))
-}
-
-// MarshalJSON writes the kind as a snake_case name.
-func (k ChunkKind) MarshalJSON() ([]byte, error) {
-	if int(k) >= len(chunkKindNames) {
-		return nil, fmt.Errorf("model: unknown chunk kind %d", uint8(k))
-	}
-	return json.Marshal(k.String())
-}
-
-// UnmarshalJSON reads a snake_case name and rejects what it does not know.
-func (k *ChunkKind) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	i := slices.Index(chunkKindNames, s)
-	if i < 0 {
-		return fmt.Errorf("model: unknown chunk kind %q", s)
-	}
-	*k = ChunkKind(i)
-	return nil
 }
 
 // Chunk is one event in a provider stream. A stream ends with either ChunkDone,

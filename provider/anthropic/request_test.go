@@ -3,33 +3,10 @@ package anthropic
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/GunjanPatel359/ergon/model"
 )
-
-func TestRequestSendsThinkingSignatureVerbatim(t *testing.T) {
-	c, sent := serve(t, http.StatusOK, textStream())
-
-	req := model.Request{Messages: []model.Message{
-		model.UserText("first"),
-		{Role: model.RoleAssistant, Blocks: []model.Block{
-			{Kind: model.BlockThinking, Text: "weighing it up", Signature: "EqQBCgIYAhoksig"},
-			{Kind: model.BlockText, Text: "an answer"},
-		}},
-		model.UserText("second"),
-	}}
-	drain(t, c, req)
-
-	body := string(*sent)
-	if !strings.Contains(body, "EqQBCgIYAhoksig") {
-		t.Fatalf("the thinking signature was not sent back verbatim; reasoning models reject that.\nbody: %s", body)
-	}
-	if !strings.Contains(body, `"thinking"`) {
-		t.Fatalf("no thinking block in the request body: %s", body)
-	}
-}
 
 func TestRequestSendsToolsWithTheirFullSchema(t *testing.T) {
 	c, sent := serve(t, http.StatusOK, textStream())

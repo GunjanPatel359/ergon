@@ -10,9 +10,9 @@ While the major version is 0, the API may break in any release.
 
 ### Added
 
-- `model`: the provider seam. Content-block messages that round-trip a thinking
-  block's signature verbatim, a streamed `Chunk` type, the `Provider` interface,
-  and `Fake`, a scripted provider the rest of the suite tests against.
+- `model`: the provider seam. Content-block messages, a streamed `Chunk` type,
+  the `Provider` interface, and `Fake`, a scripted provider the rest of the
+  suite tests against.
 - `tool`: typed Go functions become model-callable tools with schemas reflected
   from their argument struct. Every tool declares a `Class` — read, write or
   exec — and a `Gate` decides centrally what may run.

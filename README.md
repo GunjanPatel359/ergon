@@ -109,10 +109,11 @@ run, and `Registry.Call` is the only path to a handler, so nothing bypasses it.
 A denied or failed call becomes a tool result the model can read and retry
 against, not an aborted run.
 
-**A message is a list of blocks, not a string.** Reasoning models return
-thinking alongside text, and that thinking must go back with its provider
-signature byte for byte or the conversation is rejected. A `Content string`
-field has nowhere to put it.
+**A message is a list of blocks, not a string.** One assistant turn can carry
+text and a tool call together, and a reasoning model adds thinking that has to
+go back untouched. A `Content string` field has nowhere to put any of it. Today
+there are three kinds — text, tool use, tool result — and the rest arrive with
+the features that emit them.
 
 **Streaming only.** Every provider returns a channel; a non-streaming backend
 returns a stream of one chunk. One code path, so there is no second one to drift.

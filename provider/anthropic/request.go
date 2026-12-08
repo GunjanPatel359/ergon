@@ -18,9 +18,6 @@ func params(req model.Request) (sdk.MessageNewParams, error) {
 	if req.System != "" {
 		p.System = []sdk.TextBlockParam{{Text: req.System}}
 	}
-	if req.Temperature != 0 {
-		p.Temperature = sdk.Float(req.Temperature)
-	}
 
 	for _, m := range req.Messages {
 		if m.Role == model.RoleSystem {
@@ -60,9 +57,6 @@ func blocks(m model.Message) ([]sdk.ContentBlockParamUnion, error) {
 			if b.Text != "" {
 				out = append(out, sdk.NewTextBlock(b.Text))
 			}
-		case model.BlockThinking:
-			// Signature goes back exactly as it arrived or the turn is rejected.
-			out = append(out, sdk.NewThinkingBlock(b.Signature, b.Text))
 		case model.BlockToolUse:
 			args := any(json.RawMessage(`{}`))
 			if len(b.Args) > 0 {
@@ -71,8 +65,6 @@ func blocks(m model.Message) ([]sdk.ContentBlockParamUnion, error) {
 			out = append(out, sdk.NewToolUseBlock(b.ID, args, b.Name))
 		case model.BlockToolResult:
 			out = append(out, sdk.NewToolResultBlock(b.ID, b.Content, b.IsError))
-		case model.BlockImage:
-			return nil, fmt.Errorf("anthropic: image blocks are not implemented yet")
 		default:
 			return nil, fmt.Errorf("anthropic: unknown block kind %v", b.Kind)
 		}

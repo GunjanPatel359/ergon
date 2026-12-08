@@ -6,12 +6,11 @@ import (
 
 // Request is one call to a provider.
 type Request struct {
-	Model       string
-	System      string
-	Messages    []Message
-	Tools       []ToolDef
-	MaxTokens   int
-	Temperature float64
+	Model     string
+	System    string
+	Messages  []Message
+	Tools     []ToolDef
+	MaxTokens int
 }
 
 // Provider is a model backend. Every call streams; a non-streaming backend

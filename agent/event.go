@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/GunjanPatel359/ergon/model"
 )
@@ -35,28 +33,6 @@ func (k EventKind) String() string {
 		return eventKindNames[k]
 	}
 	return fmt.Sprintf("EventKind(%d)", uint8(k))
-}
-
-// MarshalJSON writes the kind as a snake_case name, which is what goes on the wire.
-func (k EventKind) MarshalJSON() ([]byte, error) {
-	if int(k) >= len(eventKindNames) {
-		return nil, fmt.Errorf("agent: unknown event kind %d", uint8(k))
-	}
-	return json.Marshal(k.String())
-}
-
-// UnmarshalJSON reads a snake_case name and rejects what it does not know.
-func (k *EventKind) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	i := slices.Index(eventKindNames, s)
-	if i < 0 {
-		return fmt.Errorf("agent: unknown event kind %q", s)
-	}
-	*k = EventKind(i)
-	return nil
 }
 
 // Event is one thing that happened during a run. Which fields are set depends

@@ -3,7 +3,6 @@ package model
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -25,13 +24,11 @@ type BlockKind uint8
 // The kinds of content a Block can hold.
 const (
 	BlockText BlockKind = iota
-	BlockThinking
 	BlockToolUse
 	BlockToolResult
-	BlockImage
 )
 
-var blockKindNames = []string{"text", "thinking", "tool_use", "tool_result", "image"}
+var blockKindNames = []string{"text", "tool_use", "tool_result"}
 
 func (k BlockKind) String() string {
 	if int(k) < len(blockKindNames) {
@@ -40,48 +37,16 @@ func (k BlockKind) String() string {
 	return fmt.Sprintf("BlockKind(%d)", uint8(k))
 }
 
-// MarshalJSON writes the kind as a snake_case name, so a stored conversation
-// keeps its meaning when a new kind is added to the list.
-func (k BlockKind) MarshalJSON() ([]byte, error) {
-	if int(k) >= len(blockKindNames) {
-		return nil, fmt.Errorf("model: unknown block kind %d", uint8(k))
-	}
-	return json.Marshal(k.String())
-}
-
-// UnmarshalJSON reads a snake_case name and rejects anything it does not know,
-// rather than silently defaulting to the zero kind.
-func (k *BlockKind) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	i := slices.Index(blockKindNames, s)
-	if i < 0 {
-		return fmt.Errorf("model: unknown block kind %q", s)
-	}
-	*k = BlockKind(i)
-	return nil
-}
-
 // Block is one piece of a message. Which fields matter depends on Kind.
 type Block struct {
 	Kind BlockKind `json:"kind"`
-
-	Text string `json:"text,omitempty"`
-
-	// Signature is the provider's opaque attestation of a thinking block. It
-	// must be sent back verbatim or reasoning models reject the conversation.
-	Signature string `json:"signature,omitempty"`
+	Text string    `json:"text,omitempty"`
 
 	ID      string          `json:"id,omitempty"`
 	Name    string          `json:"name,omitempty"`
 	Args    json.RawMessage `json:"args,omitempty"`
 	Content string          `json:"content,omitempty"`
 	IsError bool            `json:"is_error,omitempty"`
-
-	MediaType string `json:"media_type,omitempty"`
-	Data      []byte `json:"data,omitempty"`
 }
 
 // Message is one turn of a conversation.
@@ -90,7 +55,7 @@ type Message struct {
 	Blocks []Block `json:"blocks"`
 }
 
-// Text joins the text blocks, ignoring thinking, tool and image blocks.
+// Text joins the text blocks, ignoring tool blocks.
 func (m Message) Text() string {
 	var sb strings.Builder
 	for _, b := range m.Blocks {
