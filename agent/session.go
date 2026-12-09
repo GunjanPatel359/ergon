@@ -24,7 +24,7 @@ func (a *Agent) NewSession() *Session { return &Session{a: a} }
 // Messages is the conversation so far, oldest first.
 func (s *Session) Messages() []model.Message { return slices.Clone(s.msgs) }
 
-// Send adds input to the conversation and streams the run it causes. A run that
+// Send adds input to the conversation and streams the answer. A turn that
 // does not finish leaves the transcript untouched, so a failed turn can be
 // retyped rather than poisoning the history.
 func (s *Session) Send(ctx context.Context, input string) <-chan Event {
@@ -33,7 +33,7 @@ func (s *Session) Send(ctx context.Context, input string) <-chan Event {
 
 	go func() {
 		defer close(out)
-		e, transcript := s.a.loop(ctx, next, out)
+		e, transcript := s.a.turn(ctx, next, out)
 		if e.Kind == RunFinished {
 			s.msgs = transcript
 		}

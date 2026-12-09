@@ -2,7 +2,6 @@ package anthropic
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -85,8 +84,8 @@ func TestStreamDecodesTextDeltas(t *testing.T) {
 	}
 
 	last := chunks[len(chunks)-1]
-	if last.Kind != model.ChunkDone || last.Stop != "end_turn" {
-		t.Fatalf("last chunk = %+v, want ChunkDone with end_turn", last)
+	if last.Kind != model.ChunkDone {
+		t.Fatalf("last chunk = %+v, want ChunkDone", last)
 	}
 }
 
@@ -99,64 +98,6 @@ func TestStreamReportsUsage(t *testing.T) {
 	if last.Usage.InputTokens != 11 || last.Usage.OutputTokens != 7 {
 		t.Fatalf("usage = %+v, want {11 7}", last.Usage)
 	}
-}
-
-func TestStreamAccumulatesAToolCallFromInputJSONDeltas(t *testing.T) {
-	body := ev("message_start", msgStart) +
-		ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_9","name":"word_count","input":{}}}`) +
-		ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"text\""}}`) +
-		ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":":\"one two"}}`) +
-		ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":" three\"}"}}`) +
-		ev("content_block_stop", `{"type":"content_block_stop","index":0}`) +
-		ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":20}}`) +
-		ev("message_stop", `{"type":"message_stop"}`)
-
-	c, _ := serve(t, http.StatusOK, body)
-	chunks := drain(t, c, model.Request{Messages: []model.Message{model.UserText("count")}})
-
-	var calls []model.ToolCall
-	for _, k := range chunks {
-		if k.Kind == model.ChunkToolCall {
-			calls = append(calls, *k.ToolCall)
-		}
-	}
-	if len(calls) != 1 {
-		t.Fatalf("got %d tool calls, want exactly 1 emitted when the block closes", len(calls))
-	}
-	if calls[0].ID != "toolu_9" || calls[0].Name != "word_count" {
-		t.Fatalf("call = %+v", calls[0])
-	}
-
-	var args struct{ Text string }
-	if err := json.Unmarshal(calls[0].Args, &args); err != nil {
-		t.Fatalf("the fragments did not reassemble into valid JSON: %v (%s)", err, calls[0].Args)
-	}
-	if args.Text != "one two three" {
-		t.Fatalf("args.Text = %q, want %q", args.Text, "one two three")
-	}
-}
-
-func TestToolCallWithNoInputDeltasGetsAnEmptyObject(t *testing.T) {
-	body := ev("message_start", msgStart) +
-		ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"now","input":{}}}`) +
-		ev("content_block_stop", `{"type":"content_block_stop","index":0}`) +
-		ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":5}}`) +
-		ev("message_stop", `{"type":"message_stop"}`)
-
-	c, _ := serve(t, http.StatusOK, body)
-	chunks := drain(t, c, model.Request{Messages: []model.Message{model.UserText("when")}})
-
-	for _, k := range chunks {
-		if k.Kind != model.ChunkToolCall {
-			continue
-		}
-		var into map[string]any
-		if err := json.Unmarshal(k.ToolCall.Args, &into); err != nil {
-			t.Fatalf("Args must be valid JSON even with no fragments, got %q: %v", k.ToolCall.Args, err)
-		}
-		return
-	}
-	t.Fatal("no tool call emitted")
 }
 
 func TestStreamReturnsAnErrorForANon200(t *testing.T) {

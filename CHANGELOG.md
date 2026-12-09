@@ -10,19 +10,16 @@ While the major version is 0, the API may break in any release.
 
 ### Added
 
-- `model`: the provider seam. Content-block messages, a streamed `Chunk` type,
-  the `Provider` interface, and `Fake`, a scripted provider the rest of the
-  suite tests against.
-- `tool`: typed Go functions become model-callable tools with schemas reflected
-  from their argument struct. Every tool declares a `Class` — read, write or
-  exec — and a `Gate` decides centrally what may run.
-- `agent`: `Agent.Run` drives the model-tool loop and streams typed events. A
-  run always ends with exactly one of `RunFinished`, `RunError` or
-  `RunCancelled`.
-- `agent.Session`: a conversation that remembers. Each `Send` continues the
-  previous exchange, carrying tool calls and their results forward. A run that
-  does not finish leaves the transcript untouched.
+- `model`: the provider seam. `Message`, `Request`, a streamed `Chunk`, the
+  `Provider` interface, and `Fake`, a scripted provider the suite tests against.
+- `agent`: `Agent.Run` asks one question and streams typed events. A run always
+  ends with exactly one of `RunFinished`, `RunError` or `RunCancelled`.
+- `agent.Session`: a conversation that remembers. A turn that does not finish
+  leaves the transcript untouched.
 - `provider/anthropic`: the Claude Messages API over Anthropic's official Go SDK.
-- `examples/basic`: the loop end to end against the scripted provider, needing
-  no API key. `examples/live`: the same agent against the real API.
-  `examples/chat`: a multi-turn conversation on the terminal.
+- `examples/basic` (no API key), `examples/live`, `examples/chat`.
+
+### Removed
+
+- Tools, the permission gate and the model-tool loop, for now. They return as
+  the next layer; the first version is kept at the `with-tools` tag.

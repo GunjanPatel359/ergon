@@ -1,9 +1,7 @@
-// Command live runs the same agent against the real Claude API.
+// Command live asks the real Claude API one question.
 //
 //	export ANTHROPIC_API_KEY=sk-ant-...
-//	go run ./docs/examples/live "how many words are in this question?"
-//
-// The only difference from ./docs/examples/basic is the Provider line.
+//	go run ./examples/live "why is the sky blue?"
 package main
 
 import (
@@ -14,12 +12,7 @@ import (
 
 	"github.com/GunjanPatel359/ergon/agent"
 	"github.com/GunjanPatel359/ergon/provider/anthropic"
-	"github.com/GunjanPatel359/ergon/tool"
 )
-
-type countArgs struct {
-	Text string `json:"text" jsonschema:"the text whose words to count"`
-}
 
 func main() {
 	if os.Getenv("ANTHROPIC_API_KEY") == "" {
@@ -29,19 +22,12 @@ func main() {
 
 	question := strings.Join(os.Args[1:], " ")
 	if question == "" {
-		question = "Count the words in this sentence, then tell me the number."
+		question = "In one sentence, what is Go good at?"
 	}
 
-	wordCount := tool.New("word_count", "Count the words in some text.", tool.ClassRead,
-		func(_ context.Context, a countArgs) (string, error) {
-			return fmt.Sprintf("%d words", len(strings.Fields(a.Text))), nil
-		})
-
 	a := agent.New(agent.Config{
-		Provider: anthropic.New(), // <- the only line that differs from the scripted example
-		Tools:    tool.NewRegistry(tool.ReadOnly{}, wordCount),
-		System:   "You are terse. Use your tools rather than guessing.",
-		MaxSteps: 5,
+		Provider: anthropic.New(),
+		System:   "You are terse.",
 	})
 
 	fmt.Printf("you: %s\n\n", question)
@@ -51,19 +37,8 @@ func main() {
 		case agent.TextDelta:
 			fmt.Print(e.Text)
 
-		case agent.ToolCallStarted:
-			fmt.Printf("\n[calls %s(%s)]\n", e.Call.Name, e.Call.Args)
-
-		case agent.ToolCallFinished:
-			mark := "->"
-			if e.IsError {
-				mark = "!!"
-			}
-			fmt.Printf("[%s %s]\n", mark, e.Result)
-
 		case agent.RunFinished:
-			fmt.Printf("\n\n[done in %d steps, %d in / %d out tokens]\n",
-				e.Step, e.Usage.InputTokens, e.Usage.OutputTokens)
+			fmt.Printf("\n\n[%d in / %d out tokens]\n", e.Usage.InputTokens, e.Usage.OutputTokens)
 
 		case agent.RunError:
 			fmt.Fprintf(os.Stderr, "\n\nerror: %v\n", e.Err)

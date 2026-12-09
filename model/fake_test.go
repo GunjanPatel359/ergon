@@ -48,46 +48,25 @@ func TestFakeIdentifiesItself(t *testing.T) {
 	}
 }
 
-func TestFakeStreamsScriptedTurnsInOrder(t *testing.T) {
-	f := &Fake{
-		Turns: []Turn{
-			{Text: "hi", ToolCalls: []ToolCall{Call("c1", "probe", map[string]any{"host": "x"})}},
-			{Text: "done"},
-		},
-		ChunkSize: 1,
-	}
+func TestFakeStreamsScriptedRepliesInOrder(t *testing.T) {
+	f := &Fake{Replies: []string{"hi", "done"}, ChunkSize: 1}
 
 	first := drain(t, f, Request{})
-	wantFirst := []ChunkKind{ChunkText, ChunkText, ChunkToolCall, ChunkDone}
+	wantFirst := []ChunkKind{ChunkText, ChunkText, ChunkDone}
 	if got := kindsOf(first); !slices.Equal(got, wantFirst) {
-		t.Fatalf("turn 1 chunk kinds = %v, want %v", got, wantFirst)
+		t.Fatalf("reply 1 chunk kinds = %v, want %v", got, wantFirst)
 	}
 	if got := textOf(first); got != "hi" {
-		t.Fatalf("turn 1 text = %q, want %q", got, "hi")
-	}
-	call := first[2].ToolCall
-	if call == nil || call.ID != "c1" || call.Name != "probe" || string(call.Args) != `{"host":"x"}` {
-		t.Fatalf("turn 1 tool call = %+v", call)
-	}
-	if first[3].Stop != "tool_use" {
-		t.Fatalf("turn 1 stop = %q, want %q", first[3].Stop, "tool_use")
+		t.Fatalf("reply 1 text = %q, want %q", got, "hi")
 	}
 
-	second := drain(t, f, Request{})
-	wantSecond := []ChunkKind{ChunkText, ChunkText, ChunkText, ChunkText, ChunkDone}
-	if got := kindsOf(second); !slices.Equal(got, wantSecond) {
-		t.Fatalf("turn 2 chunk kinds = %v, want %v", got, wantSecond)
-	}
-	if got := textOf(second); got != "done" {
-		t.Fatalf("turn 2 text = %q, want %q", got, "done")
-	}
-	if second[4].Stop != "end_turn" {
-		t.Fatalf("turn 2 stop = %q, want %q", second[4].Stop, "end_turn")
+	if got := textOf(drain(t, f, Request{})); got != "done" {
+		t.Fatalf("reply 2 text = %q, want %q", got, "done")
 	}
 }
 
-func TestFakeRepeatsTheLastTurnPastTheEndOfTheScript(t *testing.T) {
-	f := &Fake{Turns: []Turn{{Text: "only"}}}
+func TestFakeRepeatsTheLastReplyPastTheEndOfTheScript(t *testing.T) {
+	f := &Fake{Replies: []string{"only"}}
 
 	for i := range 3 {
 		if got := textOf(drain(t, f, Request{})); got != "only" {
@@ -96,21 +75,10 @@ func TestFakeRepeatsTheLastTurnPastTheEndOfTheScript(t *testing.T) {
 	}
 }
 
-func TestFakeResetRewindsTheScript(t *testing.T) {
-	f := &Fake{Turns: []Turn{{Text: "first"}, {Text: "second"}}}
-
-	drain(t, f, Request{})
-	f.Reset()
-
-	if got := textOf(drain(t, f, Request{})); got != "first" {
-		t.Fatalf("after Reset text = %q, want %q", got, "first")
-	}
-}
-
 func TestFakeStopsOnCancelledContext(t *testing.T) {
 	const chunks = 200
 	f := &Fake{
-		Turns:     []Turn{{Text: strings.Repeat("x", chunks)}},
+		Replies:   []string{strings.Repeat("x", chunks)},
 		ChunkSize: 1,
 		Delay:     func() { time.Sleep(time.Millisecond) },
 	}

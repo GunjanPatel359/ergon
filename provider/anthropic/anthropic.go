@@ -2,7 +2,6 @@ package anthropic
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
@@ -38,12 +37,7 @@ func (c *Client) ID() string { return "anthropic" }
 // 401 or 429 is returned as an error here; a failure after the stream has
 // started arrives as a ChunkError.
 func (c *Client) Stream(ctx context.Context, req model.Request) (<-chan model.Chunk, error) {
-	params, err := params(req)
-	if err != nil {
-		return nil, err
-	}
-
-	stream := c.api.Messages.NewStreaming(ctx, params)
+	stream := c.api.Messages.NewStreaming(ctx, params(req))
 
 	// Pull the first event here, not in the goroutine, so an auth failure or a
 	// 429 is returned as an error instead of becoming a stream that closes
@@ -79,17 +73,9 @@ func (c *Client) pump(ctx context.Context, stream *eventStream, haveFirst bool, 
 				return send(ctx, out, model.Chunk{Kind: model.ChunkText, Text: d.Text})
 			}
 
-		case sdk.ContentBlockStopEvent:
-			// A tool call is only usable once its arguments have fully
-			// arrived, which is what closing the block means.
-			if call, ok := toolCallAt(msg, int(e.Index)); ok {
-				return send(ctx, out, model.Chunk{Kind: model.ChunkToolCall, ToolCall: &call})
-			}
-
 		case sdk.MessageStopEvent:
 			return send(ctx, out, model.Chunk{
 				Kind:  model.ChunkDone,
-				Stop:  string(msg.StopReason),
 				Usage: model.Usage{InputTokens: int(msg.Usage.InputTokens), OutputTokens: int(msg.Usage.OutputTokens)},
 			})
 		}
@@ -108,22 +94,6 @@ func (c *Client) pump(ctx context.Context, stream *eventStream, haveFirst bool, 
 	if err := stream.Err(); err != nil {
 		send(ctx, out, model.Chunk{Kind: model.ChunkError, Err: fmt.Errorf("anthropic: %w", err)})
 	}
-}
-
-func toolCallAt(msg sdk.Message, i int) (model.ToolCall, bool) {
-	if i < 0 || i >= len(msg.Content) {
-		return model.ToolCall{}, false
-	}
-	use, ok := msg.Content[i].AsAny().(sdk.ToolUseBlock)
-	if !ok {
-		return model.ToolCall{}, false
-	}
-
-	args := json.RawMessage(use.JSON.Input.Raw())
-	if len(args) == 0 {
-		args = json.RawMessage(`{}`)
-	}
-	return model.ToolCall{ID: use.ID, Name: use.Name, Args: args}, true
 }
 
 func send(ctx context.Context, out chan<- model.Chunk, c model.Chunk) bool {

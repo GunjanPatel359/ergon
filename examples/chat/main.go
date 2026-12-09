@@ -14,32 +14,10 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"time"
 
 	"github.com/GunjanPatel359/ergon/agent"
 	"github.com/GunjanPatel359/ergon/provider/anthropic"
-	"github.com/GunjanPatel359/ergon/tool"
 )
-
-type countArgs struct {
-	Text string `json:"text" jsonschema:"the text whose words to count"`
-}
-
-type clockArgs struct{}
-
-func tools() *tool.Registry {
-	wordCount := tool.New("word_count", "Count the words in some text.", tool.ClassRead,
-		func(_ context.Context, a countArgs) (string, error) {
-			return fmt.Sprintf("%d words", len(strings.Fields(a.Text))), nil
-		})
-
-	now := tool.New("now", "The current date and time.", tool.ClassRead,
-		func(_ context.Context, _ clockArgs) (string, error) {
-			return time.Now().Format(time.RFC1123), nil
-		})
-
-	return tool.NewRegistry(tool.ReadOnly{}, wordCount, now)
-}
 
 func main() {
 	if os.Getenv("ANTHROPIC_API_KEY") == "" {
@@ -49,8 +27,7 @@ func main() {
 
 	chat := agent.New(agent.Config{
 		Provider: anthropic.New(),
-		Tools:    tools(),
-		System:   "You are a concise assistant. Use your tools rather than guessing.",
+		System:   "You are a concise assistant.",
 	}).NewSession()
 
 	interrupt := make(chan os.Signal, 1)
@@ -97,18 +74,8 @@ func say(chat *agent.Session, interrupt <-chan os.Signal, line string) {
 		case agent.TextDelta:
 			fmt.Print(e.Text)
 
-		case agent.ToolCallStarted:
-			fmt.Printf("\n  [%s %s]\n", e.Call.Name, e.Call.Args)
-
-		case agent.ToolCallFinished:
-			mark := "->"
-			if e.IsError {
-				mark = "!!"
-			}
-			fmt.Printf("  [%s %s]\n", mark, e.Result)
-
 		case agent.RunFinished:
-			fmt.Printf("\n\n  (%d in / %d out tokens, %d turns remembered)\n\n",
+			fmt.Printf("\n\n  (%d in / %d out tokens, %d messages remembered)\n\n",
 				e.Usage.InputTokens, e.Usage.OutputTokens, len(chat.Messages()))
 
 		case agent.RunError:

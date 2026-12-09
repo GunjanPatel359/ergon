@@ -1,15 +1,12 @@
 package model
 
-import (
-	"context"
-)
+import "context"
 
 // Request is one call to a provider.
 type Request struct {
 	Model     string
 	System    string
 	Messages  []Message
-	Tools     []ToolDef
 	MaxTokens int
 }
 

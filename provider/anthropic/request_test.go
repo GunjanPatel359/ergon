@@ -8,83 +8,45 @@ import (
 	"github.com/GunjanPatel359/ergon/model"
 )
 
-func TestRequestSendsToolsWithTheirFullSchema(t *testing.T) {
+func TestRequestSendsTheConversationAndSystemPrompt(t *testing.T) {
 	c, sent := serve(t, http.StatusOK, textStream())
 
-	req := model.Request{
-		Messages: []model.Message{model.UserText("hi")},
-		Tools: []model.ToolDef{{
-			Name:        "word_count",
-			Description: "count words",
-			Parameters: map[string]any{
-				"type":                 "object",
-				"properties":           map[string]any{"text": map[string]any{"type": "string"}},
-				"required":             []any{"text"},
-				"additionalProperties": false,
-			},
-		}},
-	}
-	drain(t, c, req)
+	drain(t, c, model.Request{
+		System: "be terse",
+		Messages: []model.Message{
+			model.UserText("hi"),
+			model.AssistantText("hello"),
+			model.UserText("again"),
+		},
+	})
 
 	var got struct {
-		Tools []struct {
-			Name        string         `json:"name"`
-			Description string         `json:"description"`
-			InputSchema map[string]any `json:"input_schema"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(*sent, &got); err != nil {
-		t.Fatalf("unmarshal request: %v\n%s", err, *sent)
-	}
-	if len(got.Tools) != 1 {
-		t.Fatalf("tools = %+v", got.Tools)
-	}
-	tl := got.Tools[0]
-	if tl.Name != "word_count" || tl.Description != "count words" {
-		t.Fatalf("tool = %+v", tl)
-	}
-	if tl.InputSchema["additionalProperties"] != false {
-		t.Fatalf("additionalProperties lost in translation: %#v", tl.InputSchema)
-	}
-	req0, _ := json.Marshal(tl.InputSchema["required"])
-	if string(req0) != `["text"]` {
-		t.Fatalf("required lost in translation: %s", req0)
-	}
-}
-
-func TestRequestMapsToolResultsOntoAUserTurn(t *testing.T) {
-	c, sent := serve(t, http.StatusOK, textStream())
-
-	req := model.Request{Messages: []model.Message{
-		model.UserText("count"),
-		{Role: model.RoleAssistant, Blocks: []model.Block{
-			{Kind: model.BlockToolUse, ID: "toolu_1", Name: "word_count", Args: json.RawMessage(`{"text":"a b"}`)},
-		}},
-		model.ToolResult("toolu_1", "2 words", false),
-	}}
-	drain(t, c, req)
-
-	var got struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
 		Messages []struct {
 			Role    string `json:"role"`
 			Content []struct {
-				Type      string `json:"type"`
-				ToolUseID string `json:"tool_use_id"`
+				Type string `json:"type"`
+				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(*sent, &got); err != nil {
 		t.Fatalf("unmarshal: %v\n%s", err, *sent)
 	}
-	if len(got.Messages) != 3 {
-		t.Fatalf("got %d messages, want 3", len(got.Messages))
+	if len(got.System) != 1 || got.System[0].Text != "be terse" {
+		t.Fatalf("system = %+v, want the system prompt", got.System)
 	}
-	last := got.Messages[2]
-	if last.Role != "user" {
-		t.Fatalf("a tool result must ride on a user turn, got role %q", last.Role)
+	want := []struct{ role, text string }{{"user", "hi"}, {"assistant", "hello"}, {"user", "again"}}
+	if len(got.Messages) != len(want) {
+		t.Fatalf("sent %d messages, want %d: %s", len(got.Messages), len(want), *sent)
 	}
-	if last.Content[0].Type != "tool_result" || last.Content[0].ToolUseID != "toolu_1" {
-		t.Fatalf("tool result block = %+v", last.Content[0])
+	for i, w := range want {
+		m := got.Messages[i]
+		if m.Role != w.role || len(m.Content) != 1 || m.Content[0].Text != w.text {
+			t.Errorf("message %d = %+v, want %s %q", i, m, w.role, w.text)
+		}
 	}
 }
 

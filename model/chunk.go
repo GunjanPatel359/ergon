@@ -4,8 +4,8 @@ import "fmt"
 
 // Usage is what a turn cost.
 type Usage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens  int
+	OutputTokens int
 }
 
 // ChunkKind is what a streamed Chunk carries.
@@ -14,12 +14,11 @@ type ChunkKind uint8
 // The kinds of chunk a provider stream can carry.
 const (
 	ChunkText ChunkKind = iota
-	ChunkToolCall
 	ChunkDone
 	ChunkError
 )
 
-var chunkKindNames = []string{"text", "tool_call", "done", "error"}
+var chunkKindNames = []string{"text", "done", "error"}
 
 func (k ChunkKind) String() string {
 	if int(k) < len(chunkKindNames) {
@@ -29,17 +28,12 @@ func (k ChunkKind) String() string {
 }
 
 // Chunk is one event in a provider stream. A stream ends with either ChunkDone,
-// carrying the stop reason and the turn's usage, or ChunkError, carrying the
-// reason it could not finish. A stream that ends with neither is truncated and
-// the consumer must treat it as a failure.
+// carrying the turn's usage, or ChunkError, carrying the reason it could not
+// finish. A stream that ends with neither is truncated and the consumer must
+// treat it as a failure.
 type Chunk struct {
-	Kind     ChunkKind `json:"kind"`
-	Text     string    `json:"text,omitempty"`
-	ToolCall *ToolCall `json:"tool_call,omitempty"`
-	Usage    Usage     `json:"usage,omitzero"`
-	Stop     string    `json:"stop,omitempty"`
-
-	// Err is set on ChunkError. It does not marshal; a transport that needs to
-	// carry it across a wire sends its message as text.
-	Err error `json:"-"`
+	Kind  ChunkKind
+	Text  string // ChunkText
+	Usage Usage  // ChunkDone
+	Err   error  // ChunkError
 }

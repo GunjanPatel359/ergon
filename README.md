@@ -4,9 +4,14 @@ A Go-native agent framework and runtime. Build an agent as a library, or run one
 as a single static binary.
 
 > **Status: pre-release, `v0.x`.** The API will break without notice until
-> `v0.1.0`. Phase 1 is partly done: the provider seam, tools with permissions,
-> and the run loop work; sessions, persistence and the HTTP runtime do not exist
-> yet. See [the roadmap](docs/superpowers/plans/2026-12-05-phase-roadmap.md).
+> `v0.1.0`. It is being built one layer at a time, each small enough to read in
+> one sitting:
+>
+> 1. **Chat** — an agent, a provider, a conversation that remembers. *Done.*
+> 2. **Tools** — typed tools, a permission gate, the model-tool loop. *Next.
+>    A first version is kept at the `with-tools` tag.*
+> 3. **Persistence** — conversations that survive a restart.
+> 4. **Runtime** — the same agent served over HTTP.
 
 ## Why
 
@@ -39,23 +44,20 @@ Go 1.27 or newer. `CGO_ENABLED=0` builds and tests clean, by policy.
 
 ## Try it without an API key
 
-The scripted provider replays a conversation you write, so the loop is
-deterministic and costs nothing:
+The scripted provider replays replies you write, so a run is deterministic and
+costs nothing:
 
 ```bash
 make example        # or: go run ./examples/basic
 ```
 
-It runs the same conversation twice — once with every tool allowed, once
-read-only — so you can watch a denied tool call being handed back to the model
-instead of failing the run:
-
 ```
-step 1  calls word_count({"text":"go is fast and concurrent and very clean"})
-step 1  -> 8 words
-step 2  calls save_note({"name":"count.txt","body":"eight"})
-step 2  !! denied: "save_note" is a write tool and this run is read-only
-finished in 3 steps: Done - the sentence has eight words.
+you> hi there
+  delta "Hello!"
+  delta " I am "
+  ...
+  finished: Hello! I am a scripted model.
+  (2 messages remembered)
 ```
 
 ## Try it against Claude
@@ -64,7 +66,7 @@ One question:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
-go run ./examples/live "how many words are in this sentence?"
+go run ./examples/live "why is the sky blue?"
 ```
 
 Or a conversation that remembers what you said:
@@ -76,52 +78,27 @@ go run ./examples/chat
 ## Using it
 
 ```go
-type CountArgs struct {
-    Text string `json:"text" jsonschema:"the text whose words to count"`
-}
-
-wordCount := tool.New("word_count", "Count the words in some text.", tool.ClassRead,
-    func(ctx context.Context, a CountArgs) (string, error) {
-        return fmt.Sprintf("%d words", len(strings.Fields(a.Text))), nil
-    })
-
-ag := agent.New(agent.Config{
+chat := agent.New(agent.Config{
     Provider: anthropic.New(),
-    Tools:    tool.NewRegistry(tool.ReadOnly{}, wordCount),
-    System:   "You are terse. Use your tools rather than guessing.",
-})
+    System:   "You are terse.",
+}).NewSession()
 
-for e := range ag.Run(ctx, "How many words in this question?") {
+for e := range chat.Send(ctx, "What is Go good at?") {
     switch e.Kind {
     case agent.TextDelta:
         fmt.Print(e.Text)
-    case agent.ToolCallFinished:
-        fmt.Printf("\n[%s -> %s]\n", e.Call.Name, e.Result)
     case agent.RunFinished:
         fmt.Printf("\n(%d in / %d out tokens)\n", e.Usage.InputTokens, e.Usage.OutputTokens)
+    case agent.RunError:
+        log.Fatal(e.Err)
     }
 }
 ```
 
-The schema the model sees is reflected from `CountArgs`. You never write JSON
-Schema by hand.
+`Send` again and the model sees the whole conversation. For a single question
+with no memory, use `agent.Run`.
 
 ## Design
-
-Four ideas carry the rest.
-
-**Tool authority is mandatory and central.** Every tool declares a `Class` —
-`ClassRead`, `ClassWrite` or `ClassExec` — as a required argument; there is no
-way to define one without saying what it does. A single `Gate` decides what may
-run, and `Registry.Call` is the only path to a handler, so nothing bypasses it.
-A denied or failed call becomes a tool result the model can read and retry
-against, not an aborted run.
-
-**A message is a list of blocks, not a string.** One assistant turn can carry
-text and a tool call together, and a reasoning model adds thinking that has to
-go back untouched. A `Content string` field has nowhere to put any of it. Today
-there are three kinds — text, tool use, tool result — and the rest arrive with
-the features that emit them.
 
 **Streaming only.** Every provider returns a channel; a non-streaming backend
 returns a stream of one chunk. One code path, so there is no second one to drift.
@@ -131,19 +108,21 @@ returns a stream of one chunk. One code path, so there is no second one to drift
 completion nor an error is a truncated answer, and truncated answers are
 failures.
 
+**A failed turn is forgotten.** A `Session` only keeps a turn that finished, so
+a cancelled or broken answer never sits in the history being re-sent.
+
 ## Layout
 
 ```
-agent/              the run loop and the event stream
-model/              the provider seam: messages, blocks, chunks
-tool/               typed tools, reflected schemas, the permission gate
+agent/              the agent, one turn, the session, the events
+model/              the provider seam: messages, requests, chunks
 provider/anthropic/ Claude, over Anthropic's official Go SDK
 examples/           runnable: basic (no key needed), live, chat
-docs/superpowers/   the design spec and the phase plans
+docs/               the architecture diagram, the design spec and plans
 ```
 
-Public packages sit at the repository root so an import reads
-`ergon/agent`. Nothing imports `agent`; dependencies point one way.
+[docs/architecture.png](docs/architecture.png) shows every struct and how one
+turn moves through them.
 
 ## Scope
 
