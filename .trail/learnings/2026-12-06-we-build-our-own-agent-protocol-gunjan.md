@@ -14,6 +14,10 @@ touches:
   - go.mod
   - CONTRIBUTING.md
   - README.md
+  - agent/run.go
+  - agent/session.go
+  - model/message.go
+  - docs/architecture.png
 ---
 
 ## Decided
@@ -50,6 +54,13 @@ speculative surface was the actual problem, not where it sat.
 
 The rule now lives in CONTRIBUTING: nothing ships unused. Serialisation,
 thinking blocks and image blocks come back when a test needs them.
+ergon is rebuilt in layers, each small enough to review in one sitting: chat
+(agent, provider, a session that remembers), then tools, then persistence, then
+the HTTP runtime. The owner could not review the tools-and-loop version as a
+whole, and code the owner cannot review does not get to stay.
+
+With tools gone a Message is a role and a text, not a list of blocks, and a turn
+is one model call, not a loop. Both come back with the tools layer.
 
 ## Tried and ruled out
 - **Wire-compatibility with agno.** Rejected because parity is a moving target that widens faster than a small team can close it. Between agno 3.1.7 and 3.3.0 alone agno added ~69k lines; its database interface grew from 236 to 251 methods and its runtime from 62 to 98 routes. Chasing that means never shipping anything of our own.
@@ -128,3 +139,9 @@ $(go env GOMODCACHE).
 
 In the code: see CONTRIBUTING.md for the unused-surface rule, and the layout
 section of README.md for the current package list.
+The first tools implementation is kept at the git tag `with-tools`. Read it
+before rebuilding the tools layer; bring it back in pieces the owner reviews,
+never wholesale.
+
+In the code: `agent/run.go` (`Agent.turn`), `agent/session.go`,
+`model/message.go`, `README.md` status section, `docs/architecture.png`.
