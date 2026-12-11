@@ -1,0 +1,207 @@
+package anthropic
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"iter"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/GunjanPatel359/ergon/ergon"
+)
+
+const reply = `{"id":"msg_1","type":"message","role":"assistant","model":"m",
+"content":[{"type":"text","text":"Go is "},{"type":"text","text":"a language."}],
+"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
+
+// fakeClaude answers every request with status and body, and records what it was sent.
+func fakeClaude(t *testing.T, status int, body string) (Claude, *map[string]any) {
+	t.Helper()
+	sent := map[string]any{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &sent)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body, "data: ") {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return Claude{ID: "claude-test", MaxTokens: 100, APIKey: "test", BaseURL: srv.URL}, &sent
+}
+
+var request = ergon.ModelInput{
+	System: "You are helpful.",
+	Messages: []ergon.Message{
+		{Role: ergon.RoleUser, Text: "what is Go?"},
+		{Role: ergon.RoleAssistant, Text: "A language."},
+		{Role: ergon.RoleUser, Text: "who made it?"},
+	},
+}
+
+func TestAskReturnsTheAnswerAsAnAssistantMessage(t *testing.T) {
+	c, _ := fakeClaude(t, 200, reply)
+
+	got, err := c.Ask(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAskSendsTheRequestInClaudesShape(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+
+	if _, err := c.Ask(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(*sent)
+	want := `{"max_tokens":100,"messages":[` +
+		`{"content":[{"text":"what is Go?","type":"text"}],"role":"user"},` +
+		`{"content":[{"text":"A language.","type":"text"}],"role":"assistant"},` +
+		`{"content":[{"text":"who made it?","type":"text"}],"role":"user"}],` +
+		`"model":"claude-test","system":[{"text":"You are helpful.","type":"text"}]}`
+	if string(got) != want {
+		t.Fatalf("sent\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestAskReportsAnAPIError(t *testing.T) {
+	c, _ := fakeClaude(t, 401, `{"type":"error","error":{"type":"authentication_error","message":"bad key"}}`)
+
+	if _, err := c.Ask(context.Background(), request); err == nil {
+		t.Fatal("want an error for a 401, got none")
+	}
+}
+
+func TestAskUsesTheDefaultMaxTokens(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+	c.MaxTokens = 0
+
+	if _, err := c.Ask(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*sent)["max_tokens"]; got != float64(DefaultMaxTokens) {
+		t.Fatalf("max_tokens = %v, want %d", got, DefaultMaxTokens)
+	}
+}
+
+func TestAskNeedsAModelID(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+	c.ID = ""
+
+	if _, err := c.Ask(context.Background(), request); err == nil {
+		t.Fatal("want an error for an empty ID, got none")
+	}
+	if len(*sent) != 0 {
+		t.Fatal("the request was sent anyway")
+	}
+}
+
+func TestAskRejectsAnUnknownRole(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+
+	_, err := c.Ask(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}})
+	if err == nil {
+		t.Fatal("want an error for role banana, got none")
+	}
+	if len(*sent) != 0 {
+		t.Fatal("the request was sent anyway")
+	}
+}
+
+func ev(name, data string) string { return "event: " + name + "\ndata: " + data + "\n\n" }
+
+var cutOffStream = ev("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`) +
+	ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`) +
+	ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Go is "}}`)
+
+var wholeStream = cutOffStream +
+	ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a language."}}`) +
+	ev("content_block_stop", `{"type":"content_block_stop","index":0}`) +
+	ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":7}}`) +
+	ev("message_stop", `{"type":"message_stop"}`)
+
+// collect reads a whole stream: the pieces it gave, and the error that ended it, if any.
+func collect(seq iter.Seq2[string, error]) (pieces []string, err error) {
+	for piece, e := range seq {
+		if e != nil {
+			return pieces, e
+		}
+		pieces = append(pieces, piece)
+	}
+	return pieces, nil
+}
+
+func TestStreamGivesThePiecesInOrder(t *testing.T) {
+	c, sent := fakeClaude(t, 200, wholeStream)
+
+	pieces, err := collect(c.Stream(context.Background(), request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pieces, []string{"Go is ", "a language."}) {
+		t.Fatalf("pieces = %q", pieces)
+	}
+	if (*sent)["stream"] != true {
+		t.Fatal("the request did not ask for a stream")
+	}
+}
+
+func TestStreamReportsAnAPIError(t *testing.T) {
+	c, _ := fakeClaude(t, 401, `{"type":"error","error":{"type":"authentication_error","message":"bad key"}}`)
+
+	pieces, err := collect(c.Stream(context.Background(), request))
+	if err == nil || len(pieces) != 0 {
+		t.Fatalf("want only an error for a 401, got pieces %q, err %v", pieces, err)
+	}
+}
+
+func TestStreamReportsAnAnswerThatWasCutOff(t *testing.T) {
+	c, _ := fakeClaude(t, 200, cutOffStream)
+
+	pieces, err := collect(c.Stream(context.Background(), request))
+	if !slices.Equal(pieces, []string{"Go is "}) {
+		t.Fatalf("pieces = %q", pieces)
+	}
+	if err == nil {
+		t.Fatal("a cut-off answer must end with an error")
+	}
+}
+
+func TestStreamStopsWhenTheCallerStopsReading(t *testing.T) {
+	c, _ := fakeClaude(t, 200, wholeStream)
+
+	var got []string
+	for piece, err := range c.Stream(context.Background(), request) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, piece)
+		break
+	}
+	if !slices.Equal(got, []string{"Go is "}) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestStreamRejectsAnUnknownRole(t *testing.T) {
+	c, sent := fakeClaude(t, 200, wholeStream)
+
+	_, err := collect(c.Stream(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}}))
+	if err == nil {
+		t.Fatal("want an error for role banana, got none")
+	}
+	if len(*sent) != 0 {
+		t.Fatal("the request was sent anyway")
+	}
+}
