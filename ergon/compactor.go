@@ -5,7 +5,8 @@ import "context"
 // Summary stands in for the oldest messages of a conversation.
 type Summary struct {
 	Text   string
-	Covers int // messages, counted from the start
+	Covers int   // messages, counted from the start
+	Usage  Usage // what writing it cost
 }
 
 // Compactor chooses what part of a conversation is sent.

@@ -16,6 +16,7 @@ import (
 type writer struct {
 	asked []string
 	fail  error
+	cost  ergon.Usage
 }
 
 func (w *writer) Ask(_ context.Context, in ergon.ModelInput) (ergon.Message, error) {
@@ -23,7 +24,9 @@ func (w *writer) Ask(_ context.Context, in ergon.ModelInput) (ergon.Message, err
 		return ergon.Message{}, w.fail
 	}
 	w.asked = append(w.asked, in.Messages[0].Text)
-	return assistant(fmt.Sprintf("S%d", len(w.asked))), nil
+	answer := assistant(fmt.Sprintf("S%d", len(w.asked)))
+	answer.Usage = w.cost
+	return answer, nil
 }
 
 func (w *writer) Stream(context.Context, ergon.ModelInput) iter.Seq2[ergon.Event, error] {
@@ -158,6 +161,19 @@ func TestSummarizeWhenLong_WritesOnlyNowAndThen(t *testing.T) {
 	}
 	if want := (ergon.Summary{Text: "S2", Covers: 14}); summary != want {
 		t.Errorf("summary = %+v, want %+v", summary, want)
+	}
+}
+
+func TestSummarizeWhenLong_SummaryCarriesWhatItCost(t *testing.T) {
+	w := &writer{cost: ergon.Usage{Input: 90, Output: 8, CacheRead: 4, CacheWrite: 2}}
+	c := SummarizeWhenLong{Model: w, Keep: 1, MaxTokens: 10}
+
+	_, summary, err := c.Compact(context.Background(), chat(3), ergon.Summary{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Usage != w.cost {
+		t.Errorf("summary usage = %+v, want %+v", summary.Usage, w.cost)
 	}
 }
 

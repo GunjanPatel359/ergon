@@ -29,7 +29,7 @@ func (s *Session) Summary() Summary {
 	return s.summary
 }
 
-// Usage returns the tokens used by every answer so far.
+// Usage returns the tokens used so far, by answers and summaries.
 func (s *Session) Usage() Usage {
 	return s.usage
 }
@@ -120,6 +120,9 @@ func (s *Session) compact(ctx context.Context) ([]Message, error) {
 	if summary.Covers < s.summary.Covers || summary.Covers > len(s.history) {
 		return nil, errors.New("ergon: the Compactor returned a summary that does not fit the history")
 	}
-	s.summary = summary
+	if summary != s.summary {
+		s.usage = s.usage.Add(summary.Usage) // a new summary was written
+		s.summary = summary
+	}
 	return toSend, nil
 }

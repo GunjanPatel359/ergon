@@ -72,7 +72,7 @@ func main() {
 			case ergon.EventStarted:
 				fmt.Println("[started]")
 			case ergon.EventSummarised:
-				fmt.Printf("[summarised the first %d messages: %s]\n", ev.Summary.Covers, ev.Summary.Text)
+				fmt.Printf("[summarised the first %d messages, for %d tokens in and %d out: %s]\n", ev.Summary.Covers, ev.Summary.Usage.Input, ev.Summary.Usage.Output, ev.Summary.Text)
 			case ergon.EventText:
 				fmt.Print(ev.Text)
 			case ergon.EventDone:

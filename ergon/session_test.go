@@ -255,12 +255,30 @@ func TestACompactorThatFailsStopsTheQuestion(t *testing.T) {
 // marker is a Compactor that records what it was given and returns the next Covers.
 type marker struct {
 	covers []int
+	cost   Usage // what writing each summary costs
 	got    [][]Message
 }
 
 func (c *marker) Compact(_ context.Context, messages []Message, _ Summary) ([]Message, Summary, error) {
 	c.got = append(c.got, slices.Clone(messages))
-	return messages, Summary{Text: "s", Covers: c.covers[len(c.got)-1]}, nil
+	return messages, Summary{Text: "s", Covers: c.covers[len(c.got)-1], Usage: c.cost}, nil
+}
+
+func TestWritingASummaryCountsTowardsTheUsageOnce(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
+	c := &marker{covers: []int{2, 2}, cost: Usage{Input: 100, Output: 7}} // the second call changes nothing
+	s := &Session{Model: m, Compactor: c}
+
+	for _, q := range []string{q1.Text, q2.Text, "again"} {
+		if _, err := s.Ask(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := cost.Add(cost).Add(cost).Add(c.cost)
+	if s.Usage() != want {
+		t.Fatalf("usage = %+v, want %+v", s.Usage(), want)
+	}
 }
 
 func TestTheCompactorGetsOnlyTheMessagesAfterTheSummary(t *testing.T) {

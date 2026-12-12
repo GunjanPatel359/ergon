@@ -78,7 +78,7 @@ func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, msg
 	if err != nil {
 		return old, fmt.Errorf("compactors: writing the summary: %w", err)
 	}
-	return ergon.Summary{Text: answer.Text, Covers: old.Covers + len(msgs)}, nil
+	return ergon.Summary{Text: answer.Text, Covers: old.Covers + len(msgs), Usage: answer.Usage}, nil
 }
 
 // withSummary puts the summary, if any, before the messages.
