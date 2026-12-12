@@ -5,13 +5,17 @@ import (
 	"iter"
 )
 
-// Model is one configured model that can answer a ModelInput.
-// anthropic.Claude and openai.Chat both implement it.
+// Answer is a model's reply and what it cost.
+type Answer struct {
+	Message
+	Usage Usage
+}
+
+// Model is one configured model.
 type Model interface {
 	// Ask waits for the whole answer.
-	Ask(ctx context.Context, in ModelInput) (Message, error)
+	Ask(ctx context.Context, in ModelInput) (Answer, error)
 
-	// Stream gives the answer piece by piece, as the model writes it.
-	// An error ends the stream and arrives as the last pair.
-	Stream(ctx context.Context, in ModelInput) iter.Seq2[string, error]
+	// Stream gives EventText pieces, then one EventDone; an error ends it.
+	Stream(ctx context.Context, in ModelInput) iter.Seq2[Event, error]
 }

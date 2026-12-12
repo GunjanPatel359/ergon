@@ -45,12 +45,12 @@ func main() {
 		Messages: []ergon.Message{{Role: ergon.RoleUser, Text: question}},
 	}
 
-	for piece, err := range m.Stream(context.Background(), in) {
+	for ev, err := range m.Stream(context.Background(), in) {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "\nerror:", err)
 			os.Exit(1)
 		}
-		fmt.Print(piece)
+		fmt.Print(ev.Text)
 	}
 	fmt.Println()
 }

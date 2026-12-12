@@ -11,7 +11,7 @@ first, then built, so the drawing and the code always match:
 3. **Streaming** — see the answer arrive piece by piece. *Done.*
 4. **Memory** — the second question remembers the first. *Done.*
 5. **Compaction** — choose what to send when a conversation gets long. *Done: last N rounds, or a summary once it gets long.*
-6. **Events** — tell the caller what is happening.
+6. **Events** — see what is happening, and what it cost. *Done.*
 7. **Tools** — let the model do things.
 
 ## Try it
@@ -33,6 +33,8 @@ go run ./examples/step4 -provider openai -model gpt-4o-mini    # a chat that rem
 
 go run ./examples/step5 -provider openai -model gpt-4o-mini -compact last -keep 1      # forgets
 go run ./examples/step5 -provider openai -model gpt-4o-mini -compact long -keep 1 -max-tokens 150   # remembers, from a summary
+
+go run ./examples/step6 -provider openai -model gpt-4o-mini -compact long -keep 1 -max-tokens 150   # shows events and tokens
 ```
 
 ## Using it
@@ -45,11 +47,11 @@ answer, err := m.Ask(ctx, ergon.ModelInput{
     Messages: []ergon.Message{{Role: ergon.RoleUser, Text: "what is Go?"}},
 })
 
-for piece, err := range m.Stream(ctx, in) { // or piece by piece
+for ev, err := range m.Stream(ctx, in) { // or as it arrives
     if err != nil {
         break
     }
-    fmt.Print(piece)
+    fmt.Print(ev.Text)
 }
 ```
 
@@ -74,18 +76,39 @@ chat.Compactor = compactors.SummarizeWhenLong{Model: m, Keep: 4, MaxTokens: 8000
 
 The summary belongs to the session: `chat.Summary()`.
 
+`Stream` gives events, so you can see more than the text:
+
+```go
+for ev, err := range chat.Stream(ctx, "who made it?") {
+    if err != nil {
+        break // errors.Is(err, ergon.ErrCutOff) tells a cut-off answer apart
+    }
+    switch ev.Kind {
+    case ergon.EventText:
+        fmt.Print(ev.Text)
+    case ergon.EventSummarised:
+        fmt.Println("(summary updated)")
+    case ergon.EventDone:
+        fmt.Println(ev.Usage.Input, ev.Usage.Output) // real token counts
+    }
+}
+```
+
+`Ask` returns the same counts in `answer.Usage`, and `chat.Usage()` is the total.
+
 ## Layout
 
 ```
 ergon/                  the Go module: go.mod and all the code
   message.go            Role, Message and ModelInput
-  model.go              the Model interface
+  model.go              the Model interface, and Answer
   session.go            Session: a conversation that remembers
   compactor.go          the Compactor interface, and Summary
+  event.go              Event, Usage and ErrCutOff
   models/anthropic/     Claude
   models/openai/        Chat
   compactors/           LastRounds, SummarizeWhenLong
-  examples/             step1 to step5
+  examples/             step1 to step6
 docs/                   the drawing
 ```
 

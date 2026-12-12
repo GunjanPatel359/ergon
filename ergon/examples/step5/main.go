@@ -67,12 +67,12 @@ func main() {
 		if question == "" {
 			continue
 		}
-		for piece, err := range chat.Stream(context.Background(), question) {
+		for ev, err := range chat.Stream(context.Background(), question) {
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "\nerror:", err)
 				break
 			}
-			fmt.Print(piece)
+			fmt.Print(ev.Text)
 		}
 		fmt.Printf("\n(%d messages remembered", len(chat.Messages()))
 		if sum := chat.Summary(); sum.Covers > 0 {

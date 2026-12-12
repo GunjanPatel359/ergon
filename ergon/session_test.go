@@ -8,39 +8,58 @@ import (
 	"testing"
 )
 
-// scripted is a Model that answers from a list and records what it was sent.
+// scripted is a fake Model: it answers from a list and records what it was sent.
 type scripted struct {
-	replies []string // one per question; each is given in two pieces when streamed
-	fail    error    // if set, every question fails (a stream fails after its first piece)
+	replies []string // one per question; streamed in two pieces
+	fail    error    // every question fails; a stream fails after its first piece
+	noDone  bool     // a stream ends without EventDone
 	sent    []ModelInput
 }
+
+var cost = Usage{Input: 10, Output: 3} // what every scripted answer costs
 
 func (m *scripted) next(in ModelInput) string {
 	m.sent = append(m.sent, in)
 	return m.replies[len(m.sent)-1]
 }
 
-func (m *scripted) Ask(_ context.Context, in ModelInput) (Message, error) {
+func (m *scripted) Ask(_ context.Context, in ModelInput) (Answer, error) {
 	reply := m.next(in)
 	if m.fail != nil {
-		return Message{}, m.fail
+		return Answer{}, m.fail
 	}
-	return Message{Role: RoleAssistant, Text: reply}, nil
+	return Answer{Message: Message{Role: RoleAssistant, Text: reply}, Usage: cost}, nil
 }
 
-func (m *scripted) Stream(_ context.Context, in ModelInput) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+func (m *scripted) Stream(_ context.Context, in ModelInput) iter.Seq2[Event, error] {
+	return func(yield func(Event, error) bool) {
 		reply := m.next(in)
 		half := len(reply) / 2
-		if !yield(reply[:half], nil) {
+		if !yield(Event{Kind: EventText, Text: reply[:half]}, nil) {
 			return
 		}
 		if m.fail != nil {
-			yield("", m.fail)
+			yield(Event{}, m.fail)
 			return
 		}
-		yield(reply[half:], nil)
+		if !yield(Event{Kind: EventText, Text: reply[half:]}, nil) || m.noDone {
+			return
+		}
+		yield(Event{Kind: EventDone, Usage: cost}, nil)
 	}
+}
+
+// kinds reads a whole stream and returns the kind of each event.
+func kinds(t *testing.T, seq iter.Seq2[Event, error]) []EventKind {
+	t.Helper()
+	var got []EventKind
+	for ev, err := range seq {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ev.Kind)
+	}
+	return got
 }
 
 var (
@@ -61,8 +80,8 @@ func TestTheSecondQuestionCarriesTheFirstAndItsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != a2 {
-		t.Fatalf("answer = %+v, want %+v", got, a2)
+	if want := (Answer{Message: a2, Usage: cost}); got != want {
+		t.Fatalf("answer = %+v, want %+v", got, want)
 	}
 	if !slices.Equal(m.sent[0].Messages, []Message{q1}) {
 		t.Fatalf("first request sent %+v", m.sent[0].Messages)
@@ -94,15 +113,9 @@ func TestStreamRemembersTheWholeAnswer(t *testing.T) {
 	m := &scripted{replies: []string{a1.Text, a2.Text}}
 	s := &Session{Model: m}
 
-	var pieces []string
-	for piece, err := range s.Stream(context.Background(), q1.Text) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		pieces = append(pieces, piece)
-	}
-	if len(pieces) != 2 {
-		t.Fatalf("pieces = %q, want two", pieces)
+	got := kinds(t, s.Stream(context.Background(), q1.Text))
+	if want := []EventKind{EventStarted, EventText, EventText, EventDone}; !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
 	}
 	if !slices.Equal(s.Messages(), []Message{q1, a1}) {
 		t.Fatalf("remembered %+v", s.Messages())
@@ -272,5 +285,93 @@ func TestAFailedCompactorLeavesTheSummaryAlone(t *testing.T) {
 	}
 	if s.Summary() != before {
 		t.Fatalf("summary changed to %+v", s.Summary())
+	}
+}
+
+func TestStreamReportsANewSummaryBeforeTheAnswer(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text, a2.Text}}
+	s := &Session{Model: m, Compactor: lastOne{}}
+	kinds(t, s.Stream(context.Background(), q1.Text)) // no history yet, so no summary
+
+	var summarised Event
+	var got []EventKind
+	for ev, err := range s.Stream(context.Background(), q2.Text) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ev.Kind)
+		if ev.Kind == EventSummarised {
+			summarised = ev
+		}
+	}
+
+	if want := []EventKind{EventStarted, EventSummarised, EventText, EventText, EventDone}; !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	if summarised.Summary != s.Summary() || summarised.Summary.Covers != 1 {
+		t.Fatalf("event summary = %+v, session summary = %+v", summarised.Summary, s.Summary())
+	}
+}
+
+func TestUsageAddsUpAcrossAskAndStream(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text, a2.Text, "x"}, fail: nil}
+	s := &Session{Model: m}
+
+	if _, err := s.Ask(context.Background(), q1.Text); err != nil {
+		t.Fatal(err)
+	}
+	var done Event
+	for ev, err := range s.Stream(context.Background(), q2.Text) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		done = ev
+	}
+
+	if done.Kind != EventDone || done.Usage != cost {
+		t.Fatalf("last event = %+v, want done with %+v", done, cost)
+	}
+	if want := (Usage{Input: 20, Output: 6}); s.Usage() != want {
+		t.Fatalf("session usage = %+v, want %+v", s.Usage(), want)
+	}
+}
+
+func TestAStreamThatNeverSaysDoneIsCutOff(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text}, noDone: true}
+	s := &Session{Model: m}
+
+	var last error
+	for _, err := range s.Stream(context.Background(), q1.Text) {
+		last = err
+	}
+
+	if !errors.Is(last, ErrCutOff) {
+		t.Fatalf("err = %v, want ErrCutOff", last)
+	}
+	if len(s.Messages()) != 0 || s.Usage() != (Usage{}) {
+		t.Fatalf("remembered %+v, usage %+v", s.Messages(), s.Usage())
+	}
+}
+
+func TestStoppingAtAnyEventLeavesNothingRemembered(t *testing.T) {
+	for _, stopAt := range []EventKind{EventStarted, EventSummarised, EventText} {
+		m := &scripted{replies: []string{a1.Text, a2.Text}}
+		s := &Session{Model: m, Compactor: lastOne{}}
+		kinds(t, s.Stream(context.Background(), q1.Text))
+
+		seen := 0
+		for ev, err := range s.Stream(context.Background(), q2.Text) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen++
+			if ev.Kind == stopAt {
+				break
+			}
+		}
+
+		if len(s.Messages()) != 2 || s.Usage() != cost {
+			t.Errorf("stopped at %s after %d events: remembered %d messages, usage %+v", stopAt, seen, len(s.Messages()), s.Usage())
+		}
 	}
 }

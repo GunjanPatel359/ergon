@@ -8,16 +8,15 @@ import (
 	"strings"
 )
 
-// Session is one conversation with a Model. It keeps what was said and sends
-// it again with every new question, because the model itself remembers nothing.
-// Ask one question at a time.
+// Session is one conversation with a Model. Ask one question at a time.
 type Session struct {
-	Model     Model     // who answers
-	System    string    // standing instructions
-	Compactor Compactor // chooses what part of the history to send; nil sends all of it
+	Model     Model
+	System    string
+	Compactor Compactor // nil sends the whole history
 
-	history []Message // every question and every finished answer, oldest first
-	summary Summary   // written by the Compactor, if it is one that summarises
+	history []Message // finished rounds only, oldest first
+	summary Summary
+	usage   Usage
 }
 
 // Messages returns a copy of the conversation so far.
@@ -25,57 +24,78 @@ func (s *Session) Messages() []Message {
 	return slices.Clone(s.history)
 }
 
-// Summary returns the session's current summary. It is empty until a Compactor
-// writes one.
+// Summary returns the current summary; empty until a Compactor writes one.
 func (s *Session) Summary() Summary {
 	return s.summary
 }
 
-// Ask sends the conversation plus this question and waits for the whole answer.
-func (s *Session) Ask(ctx context.Context, text string) (Message, error) {
+// Usage returns the tokens used by every answer so far.
+func (s *Session) Usage() Usage {
+	return s.usage
+}
+
+// Ask sends the question and waits for the whole answer.
+func (s *Session) Ask(ctx context.Context, text string) (Answer, error) {
 	in, err := s.input(ctx, text)
 	if err != nil {
-		return Message{}, err
+		return Answer{}, err
 	}
 	answer, err := s.Model.Ask(ctx, in)
 	if err != nil {
-		return Message{}, err
+		return Answer{}, err
 	}
 	s.remember(text, answer)
 	return answer, nil
 }
 
-// Stream is Ask, but gives the answer piece by piece.
-func (s *Session) Stream(ctx context.Context, text string) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
-		in, err := s.input(ctx, text)
-		if err != nil {
-			yield("", err)
+// Stream is Ask, but reports events as they happen.
+func (s *Session) Stream(ctx context.Context, text string) iter.Seq2[Event, error] {
+	return func(yield func(Event, error) bool) {
+		if !yield(Event{Kind: EventStarted}, nil) {
 			return
 		}
+		before := s.summary
+		in, err := s.input(ctx, text)
+		if err != nil {
+			yield(Event{}, err)
+			return
+		}
+		if s.summary != before && !yield(Event{Kind: EventSummarised, Summary: s.summary}, nil) {
+			return
+		}
+
 		var answer strings.Builder
-		for piece, err := range s.Model.Stream(ctx, in) {
+		for ev, err := range s.Model.Stream(ctx, in) {
 			if err != nil {
-				yield("", err)
+				yield(Event{}, err)
 				return
 			}
-			answer.WriteString(piece)
-			if !yield(piece, nil) {
+			switch ev.Kind {
+			case EventText:
+				answer.WriteString(ev.Text)
+			case EventDone:
+				s.remember(text, Answer{
+					Message: Message{Role: RoleAssistant, Text: answer.String()},
+					Usage:   ev.Usage,
+				})
+				yield(ev, nil)
+				return
+			}
+			if !yield(ev, nil) {
 				return
 			}
 		}
-		s.remember(text, Message{Role: RoleAssistant, Text: answer.String()})
+		yield(Event{}, ErrCutOff) // the Model never said it was done
 	}
 }
 
-// remember adds a question and its finished answer to the history.
-func (s *Session) remember(text string, answer Message) {
-	s.history = append(s.history, Message{Role: RoleUser, Text: text}, answer)
+func (s *Session) remember(text string, answer Answer) {
+	s.history = append(s.history, Message{Role: RoleUser, Text: text}, answer.Message)
+	s.usage.Input += answer.Usage.Input
+	s.usage.Output += answer.Usage.Output
 }
 
-// input builds what to send: the history, shortened by the Compactor if there
-// is one, then the new question. The history is not changed; a summary the
-// Compactor wrote is kept straight away, so it is never paid for twice.
+// input builds what to send. A new summary is kept even if the answer fails.
 func (s *Session) input(ctx context.Context, text string) (ModelInput, error) {
 	if s.Model == nil {
 		return ModelInput{}, errors.New("ergon: Session.Model is not set")

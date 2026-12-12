@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"os"
 	"strings"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
@@ -19,64 +20,84 @@ const DefaultMaxTokens = 8192
 
 // Claude is one Claude model and its settings.
 type Claude struct {
-	ID        string // the model name, e.g. "claude-opus-5"
-	MaxTokens int    // the longest answer allowed; zero means DefaultMaxTokens
-	APIKey    string // empty means read ANTHROPIC_API_KEY
-	BaseURL   string // empty means Anthropic's own servers
+	ID        string // model name
+	MaxTokens int    // zero means DefaultMaxTokens
+	APIKey    string // empty reads ANTHROPIC_API_KEY
+	BaseURL   string // empty means Anthropic's servers
 }
 
 var _ ergon.Model = Claude{}
 
-// Ask sends the request to Claude and waits for the whole answer.
-func (c Claude) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, error) {
+// Validate reports a setting that would make every call fail.
+func (c Claude) Validate() error {
+	if c.ID == "" {
+		return errors.New("anthropic: Claude.ID is empty")
+	}
+	if c.APIKey == "" && c.BaseURL == "" && os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" {
+		return errors.New("anthropic: no API key: set ANTHROPIC_API_KEY or Claude.APIKey")
+	}
+	return nil
+}
+
+// Ask waits for the whole answer.
+func (c Claude) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Answer, error) {
 	p, err := c.params(in)
 	if err != nil {
-		return ergon.Message{}, err
+		return ergon.Answer{}, err
 	}
 	api := c.client()
 	reply, err := api.Messages.New(ctx, p)
 	if err != nil {
-		return ergon.Message{}, fmt.Errorf("anthropic: %w", err)
+		return ergon.Answer{}, fmt.Errorf("anthropic: %w", err)
 	}
-	return ergon.Message{Role: ergon.RoleAssistant, Text: text(reply)}, nil
+	return ergon.Answer{
+		Message: ergon.Message{Role: ergon.RoleAssistant, Text: text(reply)},
+		Usage:   ergon.Usage{Input: inputTokens(reply.Usage), Output: int(reply.Usage.OutputTokens)},
+	}, nil
 }
 
-// Stream sends the request to Claude and gives the answer piece by piece.
-func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+// Stream gives the answer piece by piece.
+func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon.Event, error] {
+	return func(yield func(ergon.Event, error) bool) {
 		p, err := c.params(in)
 		if err != nil {
-			yield("", err)
+			yield(ergon.Event{}, err)
 			return
 		}
 		api := c.client()
 		stream := api.Messages.NewStreaming(ctx, p)
 		defer func() { _ = stream.Close() }()
 
+		var usage ergon.Usage
 		finished := false
 		for stream.Next() {
 			switch e := stream.Current().AsAny().(type) {
+			case sdk.MessageStartEvent:
+				usage.Input = inputTokens(e.Message.Usage)
 			case sdk.ContentBlockDeltaEvent:
 				if d, ok := e.Delta.AsAny().(sdk.TextDelta); ok && d.Text != "" {
-					if !yield(d.Text, nil) {
+					if !yield(ergon.Event{Kind: ergon.EventText, Text: d.Text}, nil) {
 						return
 					}
 				}
+			case sdk.MessageDeltaEvent:
+				usage.Output = int(e.Usage.OutputTokens)
 			case sdk.MessageStopEvent:
 				finished = true
 			}
 		}
 		if err := stream.Err(); err != nil {
-			yield("", fmt.Errorf("anthropic: %w", err))
+			yield(ergon.Event{}, fmt.Errorf("anthropic: %w", err))
 			return
 		}
 		if !finished {
-			yield("", errors.New("anthropic: the answer was cut off"))
+			yield(ergon.Event{}, fmt.Errorf("anthropic: %w", ergon.ErrCutOff))
+			return
 		}
+		yield(ergon.Event{Kind: ergon.EventDone, Usage: usage}, nil)
 	}
 }
 
-// client builds the SDK client from the settings.
 func (c Claude) client() sdk.Client {
 	var opts []option.RequestOption
 	if c.APIKey != "" {
@@ -88,10 +109,10 @@ func (c Claude) client() sdk.Client {
 	return sdk.NewClient(opts...)
 }
 
-// params turns our ModelInput into the shape Claude expects.
+// params turns a ModelInput into Claude's request.
 func (c Claude) params(in ergon.ModelInput) (sdk.MessageNewParams, error) {
-	if c.ID == "" {
-		return sdk.MessageNewParams{}, errors.New("anthropic: Claude.ID is empty")
+	if err := c.Validate(); err != nil {
+		return sdk.MessageNewParams{}, err
 	}
 	p := sdk.MessageNewParams{Model: c.ID, MaxTokens: DefaultMaxTokens}
 	if c.MaxTokens > 0 {
@@ -114,7 +135,12 @@ func (c Claude) params(in ergon.ModelInput) (sdk.MessageNewParams, error) {
 	return p, nil
 }
 
-// text joins the text parts of Claude's reply.
+// inputTokens counts everything sent, cached or not.
+func inputTokens(u sdk.Usage) int {
+	return int(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens)
+}
+
+// text joins the text parts of the reply.
 func text(reply *sdk.Message) string {
 	var b strings.Builder
 	for _, block := range reply.Content {

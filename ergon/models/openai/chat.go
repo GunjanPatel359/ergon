@@ -16,52 +16,71 @@ import (
 
 // Chat is one OpenAI chat model and its settings.
 type Chat struct {
-	ID        string // the model name, as OpenAI spells it
-	MaxTokens int    // the longest answer allowed; zero means OpenAI's default
-	APIKey    string // empty means read OPENAI_API_KEY
-	BaseURL   string // empty means OpenAI's own servers
+	ID        string // model name
+	MaxTokens int    // zero means OpenAI's default
+	APIKey    string // empty reads OPENAI_API_KEY
+	BaseURL   string // empty means OpenAI's servers
 }
 
 var _ ergon.Model = Chat{}
 
-// Ask sends the request to OpenAI and waits for the whole answer.
-func (c Chat) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, error) {
+// Validate reports a setting that would make every call fail.
+func (c Chat) Validate() error {
+	if c.ID == "" {
+		return errors.New("openai: Chat.ID is empty")
+	}
+	if c.APIKey == "" && c.BaseURL == "" && os.Getenv("OPENAI_API_KEY") == "" {
+		return errors.New("openai: no API key: set OPENAI_API_KEY or Chat.APIKey")
+	}
+	return nil
+}
+
+// Ask waits for the whole answer.
+func (c Chat) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Answer, error) {
 	p, err := c.params(in)
 	if err != nil {
-		return ergon.Message{}, err
+		return ergon.Answer{}, err
 	}
 	api := c.client()
 	reply, err := api.Chat.Completions.New(ctx, p)
 	if err != nil {
-		return ergon.Message{}, fmt.Errorf("openai: %w", err)
+		return ergon.Answer{}, fmt.Errorf("openai: %w", err)
 	}
 	if len(reply.Choices) == 0 {
-		return ergon.Message{}, errors.New("openai: the reply had no answer in it")
+		return ergon.Answer{}, errors.New("openai: the reply had no answer in it")
 	}
-	return ergon.Message{Role: ergon.RoleAssistant, Text: reply.Choices[0].Message.Content}, nil
+	return ergon.Answer{
+		Message: ergon.Message{Role: ergon.RoleAssistant, Text: reply.Choices[0].Message.Content},
+		Usage:   usage(reply.Usage),
+	}, nil
 }
 
-// Stream sends the request to OpenAI and gives the answer piece by piece.
-func (c Chat) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+// Stream gives the answer piece by piece.
+func (c Chat) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon.Event, error] {
+	return func(yield func(ergon.Event, error) bool) {
 		p, err := c.params(in)
 		if err != nil {
-			yield("", err)
+			yield(ergon.Event{}, err)
 			return
 		}
+		p.StreamOptions.IncludeUsage = sdk.Bool(true) // usage comes in a last chunk
 		api := c.client()
 		stream := api.Chat.Completions.NewStreaming(ctx, p)
 		defer func() { _ = stream.Close() }()
 
+		var used ergon.Usage
 		finished := false
 		for stream.Next() {
 			chunk := stream.Current()
+			if chunk.Usage.TotalTokens > 0 {
+				used = usage(chunk.Usage)
+			}
 			if len(chunk.Choices) == 0 {
 				continue
 			}
 			choice := chunk.Choices[0]
 			if choice.Delta.Content != "" {
-				if !yield(choice.Delta.Content, nil) {
+				if !yield(ergon.Event{Kind: ergon.EventText, Text: choice.Delta.Content}, nil) {
 					return
 				}
 			}
@@ -70,16 +89,17 @@ func (c Chat) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[string,
 			}
 		}
 		if err := stream.Err(); err != nil {
-			yield("", fmt.Errorf("openai: %w", err))
+			yield(ergon.Event{}, fmt.Errorf("openai: %w", err))
 			return
 		}
 		if !finished {
-			yield("", errors.New("openai: the answer was cut off"))
+			yield(ergon.Event{}, fmt.Errorf("openai: %w", ergon.ErrCutOff))
+			return
 		}
+		yield(ergon.Event{Kind: ergon.EventDone, Usage: used}, nil)
 	}
 }
 
-// client builds the SDK client from the settings.
 func (c Chat) client() sdk.Client {
 	var opts []option.RequestOption
 	if c.APIKey != "" {
@@ -91,13 +111,10 @@ func (c Chat) client() sdk.Client {
 	return sdk.NewClient(opts...)
 }
 
-// params turns our ModelInput into the shape OpenAI expects.
+// params turns a ModelInput into OpenAI's request.
 func (c Chat) params(in ergon.ModelInput) (sdk.ChatCompletionNewParams, error) {
-	if c.ID == "" {
-		return sdk.ChatCompletionNewParams{}, errors.New("openai: Chat.ID is empty")
-	}
-	if c.APIKey == "" && c.BaseURL == "" && os.Getenv("OPENAI_API_KEY") == "" {
-		return sdk.ChatCompletionNewParams{}, errors.New("openai: no API key: set OPENAI_API_KEY or Chat.APIKey")
+	if err := c.Validate(); err != nil {
+		return sdk.ChatCompletionNewParams{}, err
 	}
 	p := sdk.ChatCompletionNewParams{Model: c.ID}
 	if c.MaxTokens > 0 {
@@ -117,4 +134,8 @@ func (c Chat) params(in ergon.ModelInput) (sdk.ChatCompletionNewParams, error) {
 		}
 	}
 	return p, nil
+}
+
+func usage(u sdk.CompletionUsage) ergon.Usage {
+	return ergon.Usage{Input: int(u.PromptTokens), Output: int(u.CompletionTokens)}
 }

@@ -2,8 +2,7 @@ package compactors
 
 import "github.com/GunjanPatel359/ergon/ergon"
 
-// splitRounds cuts a conversation into rounds. A round is one question and
-// everything said until the next question.
+// splitRounds cuts a conversation into rounds; each starts at a question.
 func splitRounds(history []ergon.Message) [][]ergon.Message {
 	var rounds [][]ergon.Message
 	for _, m := range history {

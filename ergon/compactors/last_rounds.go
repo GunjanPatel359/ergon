@@ -1,4 +1,4 @@
-// Package compactors holds ready-made ways to shorten a long conversation.
+// Package compactors holds ways to shorten a long conversation.
 package compactors
 
 import (
@@ -9,18 +9,25 @@ import (
 	"github.com/GunjanPatel359/ergon/ergon"
 )
 
-// LastRounds sends only the last N rounds. A round is one question and the
-// answer to it, so what is sent always starts with a question.
+// LastRounds sends only the last N rounds.
 type LastRounds struct {
-	N int // how many rounds to send; must be at least 1
+	N int // at least 1
 }
 
 var _ ergon.Compactor = LastRounds{}
 
-// Compact returns the last N rounds of history. It writes no summary.
-func (c LastRounds) Compact(_ context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+// Validate reports a setting that would make every call fail.
+func (c LastRounds) Validate() error {
 	if c.N < 1 {
-		return nil, old, errors.New("compactors: LastRounds.N must be at least 1")
+		return errors.New("compactors: LastRounds.N must be at least 1")
+	}
+	return nil
+}
+
+// Compact returns the last N rounds. It writes no summary.
+func (c LastRounds) Compact(_ context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+	if err := c.Validate(); err != nil {
+		return nil, old, err
 	}
 	rounds := splitRounds(history)
 	if len(rounds) > c.N {

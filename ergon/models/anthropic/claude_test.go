@@ -3,6 +3,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 	"net/http"
@@ -16,7 +17,7 @@ import (
 
 const reply = `{"id":"msg_1","type":"message","role":"assistant","model":"m",
 "content":[{"type":"text","text":"Go is "},{"type":"text","text":"a language."}],
-"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
+"stop_reason":"end_turn","usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":1}}`
 
 // fakeClaude answers every request with status and body, and records what it was sent.
 func fakeClaude(t *testing.T, status int, body string) (Claude, *map[string]any) {
@@ -52,7 +53,10 @@ func TestAskReturnsTheAnswerAsAnAssistantMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."}
+	want := ergon.Answer{
+		Message: ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."},
+		Usage:   ergon.Usage{Input: 6, Output: 1}, // cached tokens count as sent
+	}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -131,26 +135,34 @@ var wholeStream = cutOffStream +
 	ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":7}}`) +
 	ev("message_stop", `{"type":"message_stop"}`)
 
-// collect reads a whole stream: the pieces it gave, and the error that ended it, if any.
-func collect(seq iter.Seq2[string, error]) (pieces []string, err error) {
-	for piece, e := range seq {
+// collect reads a whole stream: its text pieces, its usage, and the error that ended it.
+func collect(seq iter.Seq2[ergon.Event, error]) (pieces []string, usage ergon.Usage, done bool, err error) {
+	for ev, e := range seq {
 		if e != nil {
-			return pieces, e
+			return pieces, usage, done, e
 		}
-		pieces = append(pieces, piece)
+		switch ev.Kind {
+		case ergon.EventText:
+			pieces = append(pieces, ev.Text)
+		case ergon.EventDone:
+			usage, done = ev.Usage, true
+		}
 	}
-	return pieces, nil
+	return pieces, usage, done, nil
 }
 
 func TestStreamGivesThePiecesInOrder(t *testing.T) {
 	c, sent := fakeClaude(t, 200, wholeStream)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, usage, done, err := collect(c.Stream(context.Background(), request))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(pieces, []string{"Go is ", "a language."}) {
 		t.Fatalf("pieces = %q", pieces)
+	}
+	if want := (ergon.Usage{Input: 1, Output: 7}); !done || usage != want {
+		t.Fatalf("done = %v, usage = %+v, want %+v", done, usage, want)
 	}
 	if (*sent)["stream"] != true {
 		t.Fatal("the request did not ask for a stream")
@@ -160,7 +172,7 @@ func TestStreamGivesThePiecesInOrder(t *testing.T) {
 func TestStreamReportsAnAPIError(t *testing.T) {
 	c, _ := fakeClaude(t, 401, `{"type":"error","error":{"type":"authentication_error","message":"bad key"}}`)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, _, _, err := collect(c.Stream(context.Background(), request))
 	if err == nil || len(pieces) != 0 {
 		t.Fatalf("want only an error for a 401, got pieces %q, err %v", pieces, err)
 	}
@@ -169,12 +181,12 @@ func TestStreamReportsAnAPIError(t *testing.T) {
 func TestStreamReportsAnAnswerThatWasCutOff(t *testing.T) {
 	c, _ := fakeClaude(t, 200, cutOffStream)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, _, done, err := collect(c.Stream(context.Background(), request))
 	if !slices.Equal(pieces, []string{"Go is "}) {
 		t.Fatalf("pieces = %q", pieces)
 	}
-	if err == nil {
-		t.Fatal("a cut-off answer must end with an error")
+	if !errors.Is(err, ergon.ErrCutOff) || done {
+		t.Fatalf("err = %v, done = %v; want ErrCutOff and no done event", err, done)
 	}
 }
 
@@ -182,11 +194,11 @@ func TestStreamStopsWhenTheCallerStopsReading(t *testing.T) {
 	c, _ := fakeClaude(t, 200, wholeStream)
 
 	var got []string
-	for piece, err := range c.Stream(context.Background(), request) {
+	for ev, err := range c.Stream(context.Background(), request) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, piece)
+		got = append(got, ev.Text)
 		break
 	}
 	if !slices.Equal(got, []string{"Go is "}) {
@@ -197,11 +209,30 @@ func TestStreamStopsWhenTheCallerStopsReading(t *testing.T) {
 func TestStreamRejectsAnUnknownRole(t *testing.T) {
 	c, sent := fakeClaude(t, 200, wholeStream)
 
-	_, err := collect(c.Stream(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}}))
+	_, _, _, err := collect(c.Stream(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}}))
 	if err == nil {
 		t.Fatal("want an error for role banana, got none")
 	}
 	if len(*sent) != 0 {
 		t.Fatal("the request was sent anyway")
+	}
+}
+
+func TestAskSaysWhenThereIsNoAPIKey(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+
+	_, err := Claude{ID: "claude-test"}.Ask(context.Background(), request)
+	if err == nil || !strings.Contains(err.Error(), "no API key") {
+		t.Fatalf("want a no-API-key error, got %v", err)
+	}
+}
+
+func TestValidateAcceptsAKeyFromTheEnvironment(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+
+	if err := (Claude{ID: "claude-test"}).Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -10,13 +10,12 @@ import (
 	"github.com/GunjanPatel359/ergon/ergon"
 )
 
-// SummarizeWhenLong sends the whole conversation until it is estimated to be
-// more than MaxTokens. Then it summarises the old part and sends the summary
-// with the last Keep rounds word for word. This is pi's compaction.
+// SummarizeWhenLong sends everything until it passes MaxTokens, then a
+// summary and the last Keep rounds.
 type SummarizeWhenLong struct {
-	Model     ergon.Model // who writes the summary; can be a cheaper model
-	Keep      int         // recent rounds left word for word after summarising
-	MaxTokens int         // summarise once what would be sent is estimated above this
+	Model     ergon.Model // writes the summary
+	Keep      int         // recent rounds left word for word
+	MaxTokens int         // estimated, about 4 characters a token
 }
 
 var _ ergon.Compactor = SummarizeWhenLong{}
@@ -29,19 +28,28 @@ Write the new summary: everything from the summary so far, plus what the newest 
 - Record what was answered in a few words, not the full answer.
 Reply with the summary text only. No heading, no label, no comments about the conversation.`
 
-// Compact summarises the old part if the conversation has grown long.
-func (c SummarizeWhenLong) Compact(ctx context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+// Validate reports a setting that would make every call fail.
+func (c SummarizeWhenLong) Validate() error {
 	if c.Keep < 0 || c.MaxTokens < 1 {
-		return nil, old, errors.New("compactors: SummarizeWhenLong needs Keep of 0 or more and MaxTokens of 1 or more")
+		return errors.New("compactors: SummarizeWhenLong needs Keep of 0 or more and MaxTokens of 1 or more")
+	}
+	if c.Model == nil {
+		return errors.New("compactors: SummarizeWhenLong.Model is not set")
+	}
+	return nil
+}
+
+// Compact summarises old rounds once the estimate passes MaxTokens.
+func (c SummarizeWhenLong) Compact(ctx context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+	if err := c.Validate(); err != nil {
+		return nil, old, err
 	}
 	rounds := splitRounds(history)
 	if old.Covers < 0 || old.Covers > len(rounds) {
 		return nil, old, errors.New("compactors: the summary does not fit this history")
 	}
 
-	// The rounds the summary does not cover yet. The oldest of them can be
-	// summarised; the last Keep must stay word for word.
-	waiting := rounds[old.Covers:]
+	waiting := rounds[old.Covers:] // not in the summary yet
 	canSummarise := len(waiting) - c.Keep
 
 	toSend := withSummary(old, waiting)
@@ -56,11 +64,8 @@ func (c SummarizeWhenLong) Compact(ctx context.Context, history []ergon.Message,
 	return withSummary(updated, waiting[canSummarise:]), updated, nil
 }
 
-// summarise asks the Model for a new summary: the old one plus these rounds.
+// summarise folds these rounds into the old summary.
 func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, rounds [][]ergon.Message) (ergon.Summary, error) {
-	if c.Model == nil {
-		return old, errors.New("compactors: SummarizeWhenLong.Model is not set")
-	}
 	soFar := old.Text
 	if soFar == "" {
 		soFar = "(none yet)"
@@ -83,8 +88,7 @@ func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, rou
 	return ergon.Summary{Text: answer.Text, Covers: old.Covers + len(rounds)}, nil
 }
 
-// withSummary returns the messages to send: the summary, if there is one,
-// then the rounds word for word.
+// withSummary puts the summary, if any, before the rounds.
 func withSummary(s ergon.Summary, rounds [][]ergon.Message) []ergon.Message {
 	msgs := slices.Concat(rounds...)
 	if s.Covers == 0 {
@@ -94,7 +98,7 @@ func withSummary(s ergon.Summary, rounds [][]ergon.Message) []ergon.Message {
 	return append([]ergon.Message{first}, msgs...)
 }
 
-// estimate guesses the size of msgs in tokens: about 4 characters each.
+// estimate guesses tokens: about 4 characters each.
 func estimate(msgs []ergon.Message) int {
 	chars := 0
 	for _, m := range msgs {

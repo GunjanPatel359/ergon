@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 	"net/http"
@@ -15,7 +16,8 @@ import (
 )
 
 const reply = `{"id":"c1","object":"chat.completion","created":1,"model":"m",
-"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Go is a language."}}]}`
+"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Go is a language."}}],
+"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}}`
 
 // fakeOpenAI answers every request with status and body, and records what it was sent.
 func fakeOpenAI(t *testing.T, status int, body string) (Chat, *map[string]any) {
@@ -51,7 +53,10 @@ func TestAskReturnsTheAnswerAsAnAssistantMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."}
+	want := ergon.Answer{
+		Message: ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."},
+		Usage:   ergon.Usage{Input: 9, Output: 4},
+	}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -125,38 +130,50 @@ var cutOffStream = chunk(`{"role":"assistant","content":""}`, "null") +
 var wholeStream = cutOffStream +
 	chunk(`{"content":"a language."}`, "null") +
 	chunk(`{}`, `"stop"`) +
+	`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}` + "\n\n" +
 	"data: [DONE]\n\n"
 
-// collect reads a whole stream: the pieces it gave, and the error that ended it, if any.
-func collect(seq iter.Seq2[string, error]) (pieces []string, err error) {
-	for piece, e := range seq {
+// collect reads a whole stream: its text pieces, its usage, and the error that ended it.
+func collect(seq iter.Seq2[ergon.Event, error]) (pieces []string, usage ergon.Usage, done bool, err error) {
+	for ev, e := range seq {
 		if e != nil {
-			return pieces, e
+			return pieces, usage, done, e
 		}
-		pieces = append(pieces, piece)
+		switch ev.Kind {
+		case ergon.EventText:
+			pieces = append(pieces, ev.Text)
+		case ergon.EventDone:
+			usage, done = ev.Usage, true
+		}
 	}
-	return pieces, nil
+	return pieces, usage, done, nil
 }
 
 func TestStreamGivesThePiecesInOrder(t *testing.T) {
 	c, sent := fakeOpenAI(t, 200, wholeStream)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, usage, done, err := collect(c.Stream(context.Background(), request))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(pieces, []string{"Go is ", "a language."}) {
 		t.Fatalf("pieces = %q", pieces)
 	}
+	if want := (ergon.Usage{Input: 12, Output: 5}); !done || usage != want {
+		t.Fatalf("done = %v, usage = %+v, want %+v", done, usage, want)
+	}
 	if (*sent)["stream"] != true {
 		t.Fatal("the request did not ask for a stream")
+	}
+	if opts, _ := (*sent)["stream_options"].(map[string]any); opts["include_usage"] != true {
+		t.Fatal("the request did not ask for usage")
 	}
 }
 
 func TestStreamReportsAnAPIError(t *testing.T) {
 	c, _ := fakeOpenAI(t, 401, `{"error":{"message":"bad key","type":"invalid_request_error"}}`)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, _, _, err := collect(c.Stream(context.Background(), request))
 	if err == nil || len(pieces) != 0 {
 		t.Fatalf("want only an error for a 401, got pieces %q, err %v", pieces, err)
 	}
@@ -165,12 +182,12 @@ func TestStreamReportsAnAPIError(t *testing.T) {
 func TestStreamReportsAnAnswerThatWasCutOff(t *testing.T) {
 	c, _ := fakeOpenAI(t, 200, cutOffStream)
 
-	pieces, err := collect(c.Stream(context.Background(), request))
+	pieces, _, done, err := collect(c.Stream(context.Background(), request))
 	if !slices.Equal(pieces, []string{"Go is "}) {
 		t.Fatalf("pieces = %q", pieces)
 	}
-	if err == nil {
-		t.Fatal("a cut-off answer must end with an error")
+	if !errors.Is(err, ergon.ErrCutOff) || done {
+		t.Fatalf("err = %v, done = %v; want ErrCutOff and no done event", err, done)
 	}
 }
 
@@ -178,11 +195,11 @@ func TestStreamStopsWhenTheCallerStopsReading(t *testing.T) {
 	c, _ := fakeOpenAI(t, 200, wholeStream)
 
 	var got []string
-	for piece, err := range c.Stream(context.Background(), request) {
+	for ev, err := range c.Stream(context.Background(), request) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, piece)
+		got = append(got, ev.Text)
 		break
 	}
 	if !slices.Equal(got, []string{"Go is "}) {
@@ -193,7 +210,7 @@ func TestStreamStopsWhenTheCallerStopsReading(t *testing.T) {
 func TestStreamRejectsAnUnknownRole(t *testing.T) {
 	c, sent := fakeOpenAI(t, 200, wholeStream)
 
-	_, err := collect(c.Stream(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}}))
+	_, _, _, err := collect(c.Stream(context.Background(), ergon.ModelInput{Messages: []ergon.Message{{Role: "banana", Text: "hi"}}}))
 	if err == nil {
 		t.Fatal("want an error for role banana, got none")
 	}
@@ -208,5 +225,13 @@ func TestAskSaysWhenThereIsNoAPIKey(t *testing.T) {
 	_, err := Chat{ID: "gpt-test"}.Ask(context.Background(), request)
 	if err == nil || !strings.Contains(err.Error(), "no API key") {
 		t.Fatalf("want a no-API-key error, got %v", err)
+	}
+}
+
+func TestValidateAcceptsAKeyFromTheEnvironment(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "k")
+
+	if err := (Chat{ID: "gpt-test"}).Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
