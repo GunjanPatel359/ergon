@@ -17,7 +17,7 @@ import (
 
 const reply = `{"id":"c1","object":"chat.completion","created":1,"model":"m",
 "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Go is a language."}}],
-"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}}`
+"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":2}}}`
 
 // fakeOpenAI answers every request with status and body, and records what it was sent.
 func fakeOpenAI(t *testing.T, status int, body string) (Chat, *map[string]any) {
@@ -53,9 +53,9 @@ func TestAskReturnsTheAnswerAsAnAssistantMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ergon.Answer{
-		Message: ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."},
-		Usage:   ergon.Usage{Input: 9, Output: 4},
+	want := ergon.Message{
+		Role: ergon.RoleAssistant, Text: "Go is a language.",
+		Usage: ergon.Usage{Input: 4, Output: 4, CacheRead: 3, CacheWrite: 2},
 	}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -130,7 +130,7 @@ var cutOffStream = chunk(`{"role":"assistant","content":""}`, "null") +
 var wholeStream = cutOffStream +
 	chunk(`{"content":"a language."}`, "null") +
 	chunk(`{}`, `"stop"`) +
-	`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}` + "\n\n" +
+	`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"prompt_tokens_details":{"cached_tokens":6}}}` + "\n\n" +
 	"data: [DONE]\n\n"
 
 // collect reads a whole stream: its text pieces, its usage, and the error that ended it.
@@ -159,7 +159,7 @@ func TestStreamGivesThePiecesInOrder(t *testing.T) {
 	if !slices.Equal(pieces, []string{"Go is ", "a language."}) {
 		t.Fatalf("pieces = %q", pieces)
 	}
-	if want := (ergon.Usage{Input: 12, Output: 5}); !done || usage != want {
+	if want := (ergon.Usage{Input: 6, Output: 5, CacheRead: 6}); !done || usage != want {
 		t.Fatalf("done = %v, usage = %+v, want %+v", done, usage, want)
 	}
 	if (*sent)["stream"] != true {

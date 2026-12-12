@@ -4,7 +4,6 @@ package compactors
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/GunjanPatel359/ergon/ergon"
 )
@@ -25,13 +24,21 @@ func (c LastRounds) Validate() error {
 }
 
 // Compact returns the last N rounds. It writes no summary.
-func (c LastRounds) Compact(_ context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+func (c LastRounds) Compact(_ context.Context, messages []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
 	if err := c.Validate(); err != nil {
 		return nil, old, err
 	}
-	rounds := splitRounds(history)
-	if len(rounds) > c.N {
-		rounds = rounds[len(rounds)-c.N:]
+	return messages[lastRoundsStart(messages, c.N):], old, nil
+}
+
+// lastRoundsStart returns where the last n rounds begin; a question starts a round.
+func lastRoundsStart(msgs []ergon.Message, n int) int {
+	start := len(msgs)
+	for n > 0 && start > 0 {
+		start--
+		if msgs[start].Role == ergon.RoleUser {
+			n--
+		}
 	}
-	return slices.Concat(rounds...), old, nil
+	return start
 }

@@ -35,14 +35,14 @@ func (s *Session) Usage() Usage {
 }
 
 // Ask sends the question and waits for the whole answer.
-func (s *Session) Ask(ctx context.Context, text string) (Answer, error) {
+func (s *Session) Ask(ctx context.Context, text string) (Message, error) {
 	in, err := s.input(ctx, text)
 	if err != nil {
-		return Answer{}, err
+		return Message{}, err
 	}
 	answer, err := s.Model.Ask(ctx, in)
 	if err != nil {
-		return Answer{}, err
+		return Message{}, err
 	}
 	s.remember(text, answer)
 	return answer, nil
@@ -74,9 +74,10 @@ func (s *Session) Stream(ctx context.Context, text string) iter.Seq2[Event, erro
 			case EventText:
 				answer.WriteString(ev.Text)
 			case EventDone:
-				s.remember(text, Answer{
-					Message: Message{Role: RoleAssistant, Text: answer.String()},
-					Usage:   ev.Usage,
+				s.remember(text, Message{
+					Role:  RoleAssistant,
+					Text:  answer.String(),
+					Usage: ev.Usage,
 				})
 				yield(ev, nil)
 				return
@@ -89,25 +90,36 @@ func (s *Session) Stream(ctx context.Context, text string) iter.Seq2[Event, erro
 	}
 }
 
-func (s *Session) remember(text string, answer Answer) {
-	s.history = append(s.history, Message{Role: RoleUser, Text: text}, answer.Message)
-	s.usage.Input += answer.Usage.Input
-	s.usage.Output += answer.Usage.Output
+func (s *Session) remember(text string, answer Message) {
+	s.history = append(s.history, Message{Role: RoleUser, Text: text}, answer)
+	s.usage = s.usage.Add(answer.Usage)
 }
 
-// input builds what to send. A new summary is kept even if the answer fails.
 func (s *Session) input(ctx context.Context, text string) (ModelInput, error) {
 	if s.Model == nil {
 		return ModelInput{}, errors.New("ergon: Session.Model is not set")
 	}
-	toSend := slices.Clone(s.history)
-	if s.Compactor != nil && len(toSend) > 0 {
-		compacted, summary, err := s.Compactor.Compact(ctx, toSend, s.summary)
-		if err != nil {
-			return ModelInput{}, err
-		}
-		toSend, s.summary = compacted, summary
+	toSend, err := s.compact(ctx)
+	if err != nil {
+		return ModelInput{}, err
 	}
 	toSend = append(toSend, Message{Role: RoleUser, Text: text})
 	return ModelInput{System: s.System, Messages: toSend}, nil
+}
+
+// compact picks what to send. A new summary is kept even if the answer fails.
+func (s *Session) compact(ctx context.Context) ([]Message, error) {
+	if s.Compactor == nil || len(s.history) == 0 {
+		return slices.Clone(s.history), nil
+	}
+	messages := slices.Clone(s.history[s.summary.Covers:])
+	toSend, summary, err := s.Compactor.Compact(ctx, messages, s.summary)
+	if err != nil {
+		return nil, err
+	}
+	if summary.Covers < s.summary.Covers || summary.Covers > len(s.history) {
+		return nil, errors.New("ergon: the Compactor returned a summary that does not fit the history")
+	}
+	s.summary = summary
+	return toSend, nil
 }

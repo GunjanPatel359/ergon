@@ -12,8 +12,9 @@ const (
 
 // Message is one thing said in a conversation.
 type Message struct {
-	Role Role
-	Text string
+	Role  Role
+	Text  string
+	Usage Usage // what an answer cost; zero for a question
 }
 
 // ModelInput is what a Model reads for one answer.

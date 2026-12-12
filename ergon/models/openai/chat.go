@@ -36,23 +36,20 @@ func (c Chat) Validate() error {
 }
 
 // Ask waits for the whole answer.
-func (c Chat) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Answer, error) {
+func (c Chat) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, error) {
 	p, err := c.params(in)
 	if err != nil {
-		return ergon.Answer{}, err
+		return ergon.Message{}, err
 	}
 	api := c.client()
 	reply, err := api.Chat.Completions.New(ctx, p)
 	if err != nil {
-		return ergon.Answer{}, fmt.Errorf("openai: %w", err)
+		return ergon.Message{}, fmt.Errorf("openai: %w", err)
 	}
 	if len(reply.Choices) == 0 {
-		return ergon.Answer{}, errors.New("openai: the reply had no answer in it")
+		return ergon.Message{}, errors.New("openai: the reply had no answer in it")
 	}
-	return ergon.Answer{
-		Message: ergon.Message{Role: ergon.RoleAssistant, Text: reply.Choices[0].Message.Content},
-		Usage:   usage(reply.Usage),
-	}, nil
+	return ergon.Message{Role: ergon.RoleAssistant, Text: reply.Choices[0].Message.Content, Usage: usage(reply.Usage)}, nil
 }
 
 // Stream gives the answer piece by piece.
@@ -136,6 +133,14 @@ func (c Chat) params(in ergon.ModelInput) (sdk.ChatCompletionNewParams, error) {
 	return p, nil
 }
 
+// usage turns OpenAI's token counts into ergon's.
 func usage(u sdk.CompletionUsage) ergon.Usage {
-	return ergon.Usage{Input: int(u.PromptTokens), Output: int(u.CompletionTokens)}
+	read := int(u.PromptTokensDetails.CachedTokens)
+	written := int(u.PromptTokensDetails.CacheWriteTokens)
+	return ergon.Usage{
+		Input:      int(u.PromptTokens) - read - written, // OpenAI counts both inside the prompt
+		Output:     int(u.CompletionTokens),
+		CacheRead:  read,
+		CacheWrite: written,
+	}
 }

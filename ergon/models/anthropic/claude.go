@@ -40,20 +40,17 @@ func (c Claude) Validate() error {
 }
 
 // Ask waits for the whole answer.
-func (c Claude) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Answer, error) {
+func (c Claude) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, error) {
 	p, err := c.params(in)
 	if err != nil {
-		return ergon.Answer{}, err
+		return ergon.Message{}, err
 	}
 	api := c.client()
 	reply, err := api.Messages.New(ctx, p)
 	if err != nil {
-		return ergon.Answer{}, fmt.Errorf("anthropic: %w", err)
+		return ergon.Message{}, fmt.Errorf("anthropic: %w", err)
 	}
-	return ergon.Answer{
-		Message: ergon.Message{Role: ergon.RoleAssistant, Text: text(reply)},
-		Usage:   ergon.Usage{Input: inputTokens(reply.Usage), Output: int(reply.Usage.OutputTokens)},
-	}, nil
+	return ergon.Message{Role: ergon.RoleAssistant, Text: text(reply), Usage: usage(reply.Usage)}, nil
 }
 
 // Stream gives the answer piece by piece.
@@ -68,12 +65,12 @@ func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon
 		stream := api.Messages.NewStreaming(ctx, p)
 		defer func() { _ = stream.Close() }()
 
-		var usage ergon.Usage
+		var used ergon.Usage
 		finished := false
 		for stream.Next() {
 			switch e := stream.Current().AsAny().(type) {
 			case sdk.MessageStartEvent:
-				usage.Input = inputTokens(e.Message.Usage)
+				used = usage(e.Message.Usage)
 			case sdk.ContentBlockDeltaEvent:
 				if d, ok := e.Delta.AsAny().(sdk.TextDelta); ok && d.Text != "" {
 					if !yield(ergon.Event{Kind: ergon.EventText, Text: d.Text}, nil) {
@@ -81,7 +78,7 @@ func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon
 					}
 				}
 			case sdk.MessageDeltaEvent:
-				usage.Output = int(e.Usage.OutputTokens)
+				used.Output = int(e.Usage.OutputTokens)
 			case sdk.MessageStopEvent:
 				finished = true
 			}
@@ -94,7 +91,7 @@ func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon
 			yield(ergon.Event{}, fmt.Errorf("anthropic: %w", ergon.ErrCutOff))
 			return
 		}
-		yield(ergon.Event{Kind: ergon.EventDone, Usage: usage}, nil)
+		yield(ergon.Event{Kind: ergon.EventDone, Usage: used}, nil)
 	}
 }
 
@@ -135,9 +132,14 @@ func (c Claude) params(in ergon.ModelInput) (sdk.MessageNewParams, error) {
 	return p, nil
 }
 
-// inputTokens counts everything sent, cached or not.
-func inputTokens(u sdk.Usage) int {
-	return int(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens)
+// usage turns Claude's token counts into ergon's.
+func usage(u sdk.Usage) ergon.Usage {
+	return ergon.Usage{
+		Input:      int(u.InputTokens),
+		Output:     int(u.OutputTokens),
+		CacheRead:  int(u.CacheReadInputTokens),
+		CacheWrite: int(u.CacheCreationInputTokens),
+	}
 }
 
 // text joins the text parts of the reply.

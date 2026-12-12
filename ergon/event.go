@@ -23,8 +23,20 @@ type Event struct {
 
 // Usage counts the tokens of one answer, as the model reported them.
 type Usage struct {
-	Input  int
-	Output int
+	Input      int // sent, not from the cache
+	Output     int
+	CacheRead  int // sent, read from the cache
+	CacheWrite int // sent, written to the cache
+}
+
+// Add returns the sum of two usages.
+func (u Usage) Add(v Usage) Usage {
+	return Usage{
+		Input:      u.Input + v.Input,
+		Output:     u.Output + v.Output,
+		CacheRead:  u.CacheRead + v.CacheRead,
+		CacheWrite: u.CacheWrite + v.CacheWrite,
+	}
 }
 
 // ErrCutOff means the answer stopped before the model finished it.

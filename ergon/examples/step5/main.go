@@ -76,7 +76,7 @@ func main() {
 		}
 		fmt.Printf("\n(%d messages remembered", len(chat.Messages()))
 		if sum := chat.Summary(); sum.Covers > 0 {
-			fmt.Printf("; summary of the first %d rounds: %s", sum.Covers, sum.Text)
+			fmt.Printf("; summary of the first %d messages: %s", sum.Covers, sum.Text)
 		}
 		fmt.Print(")\n\n")
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -16,19 +17,19 @@ type scripted struct {
 	sent    []ModelInput
 }
 
-var cost = Usage{Input: 10, Output: 3} // what every scripted answer costs
+var cost = Usage{Input: 10, Output: 3, CacheRead: 5, CacheWrite: 2} // what every scripted answer costs
 
 func (m *scripted) next(in ModelInput) string {
 	m.sent = append(m.sent, in)
 	return m.replies[len(m.sent)-1]
 }
 
-func (m *scripted) Ask(_ context.Context, in ModelInput) (Answer, error) {
+func (m *scripted) Ask(_ context.Context, in ModelInput) (Message, error) {
 	reply := m.next(in)
 	if m.fail != nil {
-		return Answer{}, m.fail
+		return Message{}, m.fail
 	}
-	return Answer{Message: Message{Role: RoleAssistant, Text: reply}, Usage: cost}, nil
+	return Message{Role: RoleAssistant, Text: reply, Usage: cost}, nil
 }
 
 func (m *scripted) Stream(_ context.Context, in ModelInput) iter.Seq2[Event, error] {
@@ -64,9 +65,9 @@ func kinds(t *testing.T, seq iter.Seq2[Event, error]) []EventKind {
 
 var (
 	q1 = Message{Role: RoleUser, Text: "what is Go?"}
-	a1 = Message{Role: RoleAssistant, Text: "A language."}
+	a1 = Message{Role: RoleAssistant, Text: "A language.", Usage: cost}
 	q2 = Message{Role: RoleUser, Text: "who made it?"}
-	a2 = Message{Role: RoleAssistant, Text: "Google."}
+	a2 = Message{Role: RoleAssistant, Text: "Google.", Usage: cost}
 )
 
 func TestTheSecondQuestionCarriesTheFirstAndItsAnswer(t *testing.T) {
@@ -80,7 +81,7 @@ func TestTheSecondQuestionCarriesTheFirstAndItsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Answer{Message: a2, Usage: cost}); got != want {
+	if want := a2; got != want {
 		t.Fatalf("answer = %+v, want %+v", got, want)
 	}
 	if !slices.Equal(m.sent[0].Messages, []Message{q1}) {
@@ -191,15 +192,15 @@ func TestASessionNeedsAModel(t *testing.T) {
 	}
 }
 
-// lastOne is a Compactor that sends only the newest message of the history.
+// lastOne is a Compactor that sends only the newest message.
 type lastOne struct{ fail error }
 
-func (c lastOne) Compact(_ context.Context, history []Message, old Summary) ([]Message, Summary, error) {
+func (c lastOne) Compact(_ context.Context, messages []Message, old Summary) ([]Message, Summary, error) {
 	if c.fail != nil {
 		return nil, old, c.fail
 	}
-	history[0].Text = "scribbled on" // a compactor may not change the session
-	return history[len(history)-1:], Summary{Text: old.Text + "+", Covers: old.Covers + 1}, nil
+	messages[0].Text = "scribbled on" // a compactor may not change the session
+	return messages[len(messages)-1:], Summary{Text: old.Text + "+", Covers: old.Covers + 1}, nil
 }
 
 func TestTheCompactorChoosesWhatIsSentButNotWhatIsRemembered(t *testing.T) {
@@ -248,6 +249,84 @@ func TestACompactorThatFailsStopsTheQuestion(t *testing.T) {
 	}
 	if len(m.sent) != 1 || len(s.Messages()) != 2 {
 		t.Fatalf("sent %d requests, remembered %+v", len(m.sent), s.Messages())
+	}
+}
+
+// marker is a Compactor that records what it was given and returns the next Covers.
+type marker struct {
+	covers []int
+	got    [][]Message
+}
+
+func (c *marker) Compact(_ context.Context, messages []Message, _ Summary) ([]Message, Summary, error) {
+	c.got = append(c.got, slices.Clone(messages))
+	return messages, Summary{Text: "s", Covers: c.covers[len(c.got)-1]}, nil
+}
+
+func TestTheCompactorGetsOnlyTheMessagesAfterTheSummary(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
+	c := &marker{covers: []int{2, 2}}
+	s := &Session{Model: m, Compactor: c}
+
+	for _, q := range []string{q1.Text, q2.Text, "again"} {
+		if _, err := s.Ask(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !slices.Equal(c.got[0], []Message{q1, a1}) {
+		t.Errorf("first call got %+v", c.got[0])
+	}
+	if !slices.Equal(c.got[1], []Message{q2, a2}) {
+		t.Errorf("second call got %+v", c.got[1])
+	}
+}
+
+func TestASummaryThatDoesNotFitTheHistoryStopsTheQuestion(t *testing.T) {
+	tests := []struct {
+		name   string
+		covers []int
+	}{
+		{name: "it goes back", covers: []int{2, 1}},
+		{name: "it passes the end of the history", covers: []int{2, 5}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
+			s := &Session{Model: m, Compactor: &marker{covers: tt.covers}}
+			for _, q := range []string{q1.Text, q2.Text} {
+				if _, err := s.Ask(context.Background(), q); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, err := s.Ask(context.Background(), "again")
+
+			if err == nil || !strings.Contains(err.Error(), "does not fit") {
+				t.Fatalf("err = %v, want one containing %q", err, "does not fit")
+			}
+			if got := s.Summary().Covers; got != 2 || len(m.sent) != 2 {
+				t.Errorf("Covers = %d, requests = %d; want the old 2 and no new request", got, len(m.sent))
+			}
+		})
+	}
+}
+
+func TestWithoutACompactorTheWholeHistoryIsSentAgain(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
+	s := &Session{Model: m, Compactor: &marker{covers: []int{2}}}
+	for _, q := range []string{q1.Text, q2.Text} {
+		if _, err := s.Ask(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.Compactor = nil
+	if _, err := s.Ask(context.Background(), "again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.sent[2].Messages; !slices.Equal(got[:4], []Message{q1, a1, q2, a2}) || len(got) != 5 {
+		t.Fatalf("third request sent %+v", got)
 	}
 }
 
@@ -331,7 +410,7 @@ func TestUsageAddsUpAcrossAskAndStream(t *testing.T) {
 	if done.Kind != EventDone || done.Usage != cost {
 		t.Fatalf("last event = %+v, want done with %+v", done, cost)
 	}
-	if want := (Usage{Input: 20, Output: 6}); s.Usage() != want {
+	if want := (Usage{Input: 20, Output: 6, CacheRead: 10, CacheWrite: 4}); s.Usage() != want {
 		t.Fatalf("session usage = %+v, want %+v", s.Usage(), want)
 	}
 }

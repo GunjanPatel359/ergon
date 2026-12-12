@@ -18,12 +18,12 @@ type writer struct {
 	fail  error
 }
 
-func (w *writer) Ask(_ context.Context, in ergon.ModelInput) (ergon.Answer, error) {
+func (w *writer) Ask(_ context.Context, in ergon.ModelInput) (ergon.Message, error) {
 	if w.fail != nil {
-		return ergon.Answer{}, w.fail
+		return ergon.Message{}, w.fail
 	}
 	w.asked = append(w.asked, in.Messages[0].Text)
-	return ergon.Answer{Message: assistant(fmt.Sprintf("S%d", len(w.asked)))}, nil
+	return assistant(fmt.Sprintf("S%d", len(w.asked))), nil
 }
 
 func (w *writer) Stream(context.Context, ergon.ModelInput) iter.Seq2[ergon.Event, error] {
@@ -58,24 +58,24 @@ func TestSummarizeWhenLong_Compact(t *testing.T) {
 		},
 		{
 			name: "over the limit the old rounds are summarised", rounds: 6, keep: 2, maxTokens: 100,
-			wantSummary: ergon.Summary{Text: "S1", Covers: 4}, wantFromLine: 8, wantCalls: 1,
+			wantSummary: ergon.Summary{Text: "S1", Covers: 8}, wantFromLine: 8, wantCalls: 1,
 		},
 		{
 			name: "between summaries the old one is reused", rounds: 7, keep: 2, maxTokens: 100,
-			old:         ergon.Summary{Text: "S1", Covers: 4},
-			wantSummary: ergon.Summary{Text: "S1", Covers: 4}, wantFromLine: 8,
+			old:         ergon.Summary{Text: "S1", Covers: 8},
+			wantSummary: ergon.Summary{Text: "S1", Covers: 8}, wantFromLine: 8,
 		},
 		{
 			name: "a long summary counts towards the limit", rounds: 4, keep: 1, maxTokens: 100,
-			old:         ergon.Summary{Text: strings.Repeat("x", 400), Covers: 2},
-			wantSummary: ergon.Summary{Text: "S1", Covers: 3}, wantFromLine: 6, wantCalls: 1,
+			old:         ergon.Summary{Text: strings.Repeat("x", 400), Covers: 4},
+			wantSummary: ergon.Summary{Text: "S1", Covers: 6}, wantFromLine: 6, wantCalls: 1,
 		},
 		{
 			name: "only kept rounds are left, so they are sent as they are", rounds: 2, keep: 2, maxTokens: 10,
 		},
 		{
 			name: "Keep of zero summarises every round", rounds: 3, keep: 0, maxTokens: 10,
-			wantSummary: ergon.Summary{Text: "S1", Covers: 3}, wantFromLine: 6, wantCalls: 1,
+			wantSummary: ergon.Summary{Text: "S1", Covers: 6}, wantFromLine: 6, wantCalls: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -84,7 +84,7 @@ func TestSummarizeWhenLong_Compact(t *testing.T) {
 			history := chat(tt.rounds)
 			c := SummarizeWhenLong{Model: w, Keep: tt.keep, MaxTokens: tt.maxTokens}
 
-			sent, summary, err := c.Compact(context.Background(), history, tt.old)
+			sent, summary, err := c.Compact(context.Background(), history[tt.old.Covers:], tt.old)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestSummarizeWhenLong_Compact(t *testing.T) {
 
 func TestSummarizeWhenLong_Compact_Errors(t *testing.T) {
 	ok := &writer{}
-	old := ergon.Summary{Text: "S", Covers: 1}
+	old := ergon.Summary{Text: "S", Covers: 2}
 
 	tests := []struct {
 		name    string
@@ -121,12 +121,10 @@ func TestSummarizeWhenLong_Compact_Errors(t *testing.T) {
 		{name: "no Model", c: SummarizeWhenLong{Keep: 1, MaxTokens: 10}, old: old, wantErr: "Model is not set"},
 		{name: "negative Keep", c: SummarizeWhenLong{Model: ok, Keep: -1, MaxTokens: 10}, old: old, wantErr: "needs Keep"},
 		{name: "no MaxTokens", c: SummarizeWhenLong{Model: ok, Keep: 1}, old: old, wantErr: "needs Keep"},
-		{name: "summary covers a negative number of rounds", c: SummarizeWhenLong{Model: ok, Keep: 1, MaxTokens: 10}, old: ergon.Summary{Covers: -1}, wantErr: "does not fit"},
-		{name: "summary covers more rounds than there are", c: SummarizeWhenLong{Model: ok, Keep: 1, MaxTokens: 10}, old: ergon.Summary{Covers: 9}, wantErr: "does not fit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sent, summary, err := tt.c.Compact(context.Background(), chat(6), tt.old)
+			sent, summary, err := tt.c.Compact(context.Background(), chat(6)[tt.old.Covers:], tt.old)
 
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want one containing %q", err, tt.wantErr)
@@ -147,7 +145,7 @@ func TestSummarizeWhenLong_WritesOnlyNowAndThen(t *testing.T) {
 	for n := 1; n <= 9; n++ {
 		before := len(w.asked)
 		var err error
-		if _, summary, err = c.Compact(context.Background(), chat(n), summary); err != nil {
+		if _, summary, err = c.Compact(context.Background(), chat(n)[summary.Covers:], summary); err != nil {
 			t.Fatal(err)
 		}
 		if len(w.asked) > before {
@@ -158,17 +156,17 @@ func TestSummarizeWhenLong_WritesOnlyNowAndThen(t *testing.T) {
 	if !slices.Equal(wroteAt, []int{6, 9}) {
 		t.Errorf("wrote a summary at rounds %v, want [6 9]", wroteAt)
 	}
-	if want := (ergon.Summary{Text: "S2", Covers: 7}); summary != want {
+	if want := (ergon.Summary{Text: "S2", Covers: 14}); summary != want {
 		t.Errorf("summary = %+v, want %+v", summary, want)
 	}
 }
 
 func TestSummarizeWhenLong_SummaryRequest(t *testing.T) {
 	w := &writer{}
-	old := ergon.Summary{Text: "the user is Gunjan", Covers: 1}
+	old := ergon.Summary{Text: "the user is Gunjan", Covers: 2}
 	c := SummarizeWhenLong{Model: w, Keep: 2, MaxTokens: 10}
 
-	if _, _, err := c.Compact(context.Background(), chat(4), old); err != nil {
+	if _, _, err := c.Compact(context.Background(), chat(4)[old.Covers:], old); err != nil {
 		t.Fatal(err)
 	}
 

@@ -72,15 +72,15 @@ func main() {
 			case ergon.EventStarted:
 				fmt.Println("[started]")
 			case ergon.EventSummarised:
-				fmt.Printf("[summarised the first %d rounds: %s]\n", ev.Summary.Covers, ev.Summary.Text)
+				fmt.Printf("[summarised the first %d messages: %s]\n", ev.Summary.Covers, ev.Summary.Text)
 			case ergon.EventText:
 				fmt.Print(ev.Text)
 			case ergon.EventDone:
-				fmt.Printf("\n[done: %d tokens in, %d out]\n", ev.Usage.Input, ev.Usage.Output)
+				fmt.Printf("\n[done: %d tokens in, %d from cache, %d out]\n", ev.Usage.Input, ev.Usage.CacheRead, ev.Usage.Output)
 			}
 		}
 		total := chat.Usage()
-		fmt.Printf("(%d messages remembered; %d tokens in and %d out so far)\n\n", len(chat.Messages()), total.Input, total.Output)
+		fmt.Printf("(%d messages remembered; %d tokens in, %d from cache and %d out so far)\n\n", len(chat.Messages()), total.Input, total.CacheRead, total.Output)
 	}
 	fmt.Println()
 }

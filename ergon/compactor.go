@@ -2,14 +2,14 @@ package ergon
 
 import "context"
 
-// Summary stands in for the older rounds of a conversation.
+// Summary stands in for the oldest messages of a conversation.
 type Summary struct {
 	Text   string
-	Covers int // rounds, counted from the start
+	Covers int // messages, counted from the start
 }
 
 // Compactor chooses what part of a conversation is sent.
 type Compactor interface {
-	// Compact returns the messages to send and the summary to keep.
-	Compact(ctx context.Context, history []Message, old Summary) (send []Message, updated Summary, err error)
+	// Compact gets the messages not yet in the summary; it returns what to send.
+	Compact(ctx context.Context, messages []Message, old Summary) (send []Message, updated Summary, err error)
 }

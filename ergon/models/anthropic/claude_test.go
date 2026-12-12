@@ -53,9 +53,9 @@ func TestAskReturnsTheAnswerAsAnAssistantMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ergon.Answer{
-		Message: ergon.Message{Role: ergon.RoleAssistant, Text: "Go is a language."},
-		Usage:   ergon.Usage{Input: 6, Output: 1}, // cached tokens count as sent
+	want := ergon.Message{
+		Role: ergon.RoleAssistant, Text: "Go is a language.",
+		Usage: ergon.Usage{Input: 1, Output: 1, CacheRead: 2, CacheWrite: 3},
 	}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -125,7 +125,7 @@ func TestAskRejectsAnUnknownRole(t *testing.T) {
 
 func ev(name, data string) string { return "event: " + name + "\ndata: " + data + "\n\n" }
 
-var cutOffStream = ev("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`) +
+var cutOffStream = ev("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"output_tokens":1}}}`) +
 	ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`) +
 	ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Go is "}}`)
 
@@ -161,7 +161,7 @@ func TestStreamGivesThePiecesInOrder(t *testing.T) {
 	if !slices.Equal(pieces, []string{"Go is ", "a language."}) {
 		t.Fatalf("pieces = %q", pieces)
 	}
-	if want := (ergon.Usage{Input: 1, Output: 7}); !done || usage != want {
+	if want := (ergon.Usage{Input: 1, Output: 7, CacheRead: 4, CacheWrite: 5}); !done || usage != want {
 		t.Fatalf("done = %v, usage = %+v, want %+v", done, usage, want)
 	}
 	if (*sent)["stream"] != true {

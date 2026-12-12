@@ -94,14 +94,14 @@ for ev, err := range chat.Stream(ctx, "who made it?") {
 }
 ```
 
-`Ask` returns the same counts in `answer.Usage`, and `chat.Usage()` is the total.
+`Ask` returns the same counts in `answer.Usage`, every answer in `chat.Messages()` keeps its own, and `chat.Usage()` is the total. Cached tokens are counted apart, in `CacheRead` and `CacheWrite`.
 
 ## Layout
 
 ```
 ergon/                  the Go module: go.mod and all the code
   message.go            Role, Message and ModelInput
-  model.go              the Model interface, and Answer
+  model.go              the Model interface
   session.go            Session: a conversation that remembers
   compactor.go          the Compactor interface, and Summary
   event.go              Event, Usage and ErrCutOff

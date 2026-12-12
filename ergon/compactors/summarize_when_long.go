@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/GunjanPatel359/ergon/ergon"
@@ -40,32 +39,26 @@ func (c SummarizeWhenLong) Validate() error {
 }
 
 // Compact summarises old rounds once the estimate passes MaxTokens.
-func (c SummarizeWhenLong) Compact(ctx context.Context, history []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
+func (c SummarizeWhenLong) Compact(ctx context.Context, messages []ergon.Message, old ergon.Summary) ([]ergon.Message, ergon.Summary, error) {
 	if err := c.Validate(); err != nil {
 		return nil, old, err
 	}
-	rounds := splitRounds(history)
-	if old.Covers < 0 || old.Covers > len(rounds) {
-		return nil, old, errors.New("compactors: the summary does not fit this history")
-	}
+	cut := lastRoundsStart(messages, c.Keep) // the kept rounds start here
 
-	waiting := rounds[old.Covers:] // not in the summary yet
-	canSummarise := len(waiting) - c.Keep
-
-	toSend := withSummary(old, waiting)
-	if estimate(toSend) <= c.MaxTokens || canSummarise <= 0 {
+	toSend := withSummary(old, messages)
+	if estimate(toSend) <= c.MaxTokens || cut == 0 {
 		return toSend, old, nil
 	}
 
-	updated, err := c.summarise(ctx, old, waiting[:canSummarise])
+	updated, err := c.summarise(ctx, old, messages[:cut])
 	if err != nil {
 		return nil, old, err
 	}
-	return withSummary(updated, waiting[canSummarise:]), updated, nil
+	return withSummary(updated, messages[cut:]), updated, nil
 }
 
-// summarise folds these rounds into the old summary.
-func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, rounds [][]ergon.Message) (ergon.Summary, error) {
+// summarise folds these messages into the old summary.
+func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, msgs []ergon.Message) (ergon.Summary, error) {
 	soFar := old.Text
 	if soFar == "" {
 		soFar = "(none yet)"
@@ -73,7 +66,7 @@ func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, rou
 
 	var request strings.Builder
 	fmt.Fprintf(&request, "<summary_so_far>\n%s\n</summary_so_far>\n\n<newest_part>\n", soFar)
-	for _, m := range slices.Concat(rounds...) {
+	for _, m := range msgs {
 		fmt.Fprintf(&request, "%s: %s\n", m.Role, m.Text)
 	}
 	request.WriteString("</newest_part>")
@@ -85,12 +78,11 @@ func (c SummarizeWhenLong) summarise(ctx context.Context, old ergon.Summary, rou
 	if err != nil {
 		return old, fmt.Errorf("compactors: writing the summary: %w", err)
 	}
-	return ergon.Summary{Text: answer.Text, Covers: old.Covers + len(rounds)}, nil
+	return ergon.Summary{Text: answer.Text, Covers: old.Covers + len(msgs)}, nil
 }
 
-// withSummary puts the summary, if any, before the rounds.
-func withSummary(s ergon.Summary, rounds [][]ergon.Message) []ergon.Message {
-	msgs := slices.Concat(rounds...)
+// withSummary puts the summary, if any, before the messages.
+func withSummary(s ergon.Summary, msgs []ergon.Message) []ergon.Message {
 	if s.Covers == 0 {
 		return msgs
 	}
