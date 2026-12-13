@@ -199,6 +199,9 @@ func (c lastOne) Compact(_ context.Context, messages []Message, old Summary) ([]
 	if c.fail != nil {
 		return nil, old, c.fail
 	}
+	if len(messages) == 0 {
+		return nil, old, nil
+	}
 	messages[0].Text = "scribbled on" // a compactor may not change the session
 	return messages[len(messages)-1:], Summary{Text: old.Text + "+", Covers: old.Covers + 1}, nil
 }
@@ -252,6 +255,18 @@ func TestACompactorThatFailsStopsTheQuestion(t *testing.T) {
 	}
 }
 
+func TestTheCompactorRunsOnTheFirstQuestion(t *testing.T) {
+	m := &scripted{replies: []string{a1.Text}}
+	s := &Session{Model: m, Compactor: lastOne{fail: errors.New("bad setting")}}
+
+	if _, err := s.Ask(context.Background(), q1.Text); err == nil {
+		t.Fatal("want the compactor's error on the first question, got none")
+	}
+	if len(m.sent) != 0 {
+		t.Fatalf("sent %d requests before the compactor failed", len(m.sent))
+	}
+}
+
 // marker is a Compactor that records what it was given and returns the next Covers.
 type marker struct {
 	covers []int
@@ -266,7 +281,7 @@ func (c *marker) Compact(_ context.Context, messages []Message, _ Summary) ([]Me
 
 func TestWritingASummaryCountsTowardsTheUsageOnce(t *testing.T) {
 	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
-	c := &marker{covers: []int{2, 2}, cost: Usage{Input: 100, Output: 7}} // the second call changes nothing
+	c := &marker{covers: []int{0, 2, 2}, cost: Usage{Input: 100, Output: 7}} // the third call changes nothing
 	s := &Session{Model: m, Compactor: c}
 
 	for _, q := range []string{q1.Text, q2.Text, "again"} {
@@ -275,7 +290,8 @@ func TestWritingASummaryCountsTowardsTheUsageOnce(t *testing.T) {
 		}
 	}
 
-	want := cost.Add(cost).Add(cost).Add(c.cost)
+	want := cost.Add(cost).Add(cost).Add(c.cost).Add(c.cost) // once per changed summary
+
 	if s.Usage() != want {
 		t.Fatalf("usage = %+v, want %+v", s.Usage(), want)
 	}
@@ -283,7 +299,7 @@ func TestWritingASummaryCountsTowardsTheUsageOnce(t *testing.T) {
 
 func TestTheCompactorGetsOnlyTheMessagesAfterTheSummary(t *testing.T) {
 	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
-	c := &marker{covers: []int{2, 2}}
+	c := &marker{covers: []int{0, 2, 2}}
 	s := &Session{Model: m, Compactor: c}
 
 	for _, q := range []string{q1.Text, q2.Text, "again"} {
@@ -292,11 +308,14 @@ func TestTheCompactorGetsOnlyTheMessagesAfterTheSummary(t *testing.T) {
 		}
 	}
 
-	if !slices.Equal(c.got[0], []Message{q1, a1}) {
-		t.Errorf("first call got %+v", c.got[0])
+	if len(c.got[0]) != 0 {
+		t.Errorf("first call got %+v, want no messages yet", c.got[0])
 	}
-	if !slices.Equal(c.got[1], []Message{q2, a2}) {
+	if !slices.Equal(c.got[1], []Message{q1, a1}) {
 		t.Errorf("second call got %+v", c.got[1])
+	}
+	if !slices.Equal(c.got[2], []Message{q2, a2}) {
+		t.Errorf("third call got %+v", c.got[2])
 	}
 }
 
@@ -305,8 +324,8 @@ func TestASummaryThatDoesNotFitTheHistoryStopsTheQuestion(t *testing.T) {
 		name   string
 		covers []int
 	}{
-		{name: "it goes back", covers: []int{2, 1}},
-		{name: "it passes the end of the history", covers: []int{2, 5}},
+		{name: "it goes back", covers: []int{0, 2, 1}},
+		{name: "it passes the end of the history", covers: []int{0, 2, 5}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -332,7 +351,7 @@ func TestASummaryThatDoesNotFitTheHistoryStopsTheQuestion(t *testing.T) {
 
 func TestWithoutACompactorTheWholeHistoryIsSentAgain(t *testing.T) {
 	m := &scripted{replies: []string{a1.Text, a2.Text, "third"}}
-	s := &Session{Model: m, Compactor: &marker{covers: []int{2}}}
+	s := &Session{Model: m, Compactor: &marker{covers: []int{0, 2}}}
 	for _, q := range []string{q1.Text, q2.Text} {
 		if _, err := s.Ask(context.Background(), q); err != nil {
 			t.Fatal(err)
@@ -360,7 +379,7 @@ func TestTheSessionKeepsTheSummaryAndHandsItBackNextTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The compactor is not called for the first question: there is no history yet.
+	// The first question brings no messages, so lastOne leaves the summary empty.
 	if got, want := s.Summary(), (Summary{Text: "++", Covers: 2}); got != want {
 		t.Fatalf("summary = %+v, want %+v", got, want)
 	}

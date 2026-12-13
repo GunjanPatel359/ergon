@@ -14,7 +14,7 @@ import (
 type SummarizeWhenLong struct {
 	Model     ergon.Model // writes the summary
 	Keep      int         // recent rounds left word for word
-	MaxTokens int         // estimated, about 4 characters a token
+	MaxTokens int         // real counts where the history has them, else ~4 characters a token
 }
 
 var _ ergon.Compactor = SummarizeWhenLong{}
@@ -46,7 +46,7 @@ func (c SummarizeWhenLong) Compact(ctx context.Context, messages []ergon.Message
 	cut := lastRoundsStart(messages, c.Keep) // the kept rounds start here
 
 	toSend := withSummary(old, messages)
-	if estimate(toSend) <= c.MaxTokens || cut == 0 {
+	if size(old, messages) <= c.MaxTokens || cut == 0 {
 		return toSend, old, nil
 	}
 
@@ -88,6 +88,19 @@ func withSummary(s ergon.Summary, msgs []ergon.Message) []ergon.Message {
 	}
 	first := ergon.Message{Role: ergon.RoleUser, Text: "Summary of the conversation so far:\n" + s.Text}
 	return append([]ergon.Message{first}, msgs...)
+}
+
+// size counts the next request: the last answer's real count, plus a
+// guess for what came after it.
+func size(old ergon.Summary, messages []ergon.Message) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		u := messages[i].Usage
+		if u == (ergon.Usage{}) {
+			continue
+		}
+		return u.Input + u.CacheRead + u.CacheWrite + u.Output + estimate(messages[i+1:])
+	}
+	return estimate(withSummary(old, messages))
 }
 
 // estimate guesses tokens: about 4 characters each.

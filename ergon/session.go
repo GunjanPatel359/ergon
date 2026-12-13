@@ -109,7 +109,7 @@ func (s *Session) input(ctx context.Context, text string) (ModelInput, error) {
 
 // compact picks what to send. A new summary is kept even if the answer fails.
 func (s *Session) compact(ctx context.Context) ([]Message, error) {
-	if s.Compactor == nil || len(s.history) == 0 {
+	if s.Compactor == nil {
 		return slices.Clone(s.history), nil
 	}
 	messages := slices.Clone(s.history[s.summary.Covers:])

@@ -31,6 +31,8 @@ func TestLastRounds_Compact(t *testing.T) {
 		{name: "fewer rounds than N sends everything", n: 10, history: three, want: three},
 		{name: "a leading answer is dropped with its round", n: 1, history: greeted, want: greeted[1:]},
 		{name: "N of zero is an error", n: 0, history: three, wantErr: true},
+		{name: "N of zero is an error even before any history", n: 0, wantErr: true},
+		{name: "an empty history is sent as it is", n: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

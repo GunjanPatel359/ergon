@@ -26,7 +26,7 @@ func main() {
 	model := flag.String("model", "", "the model name, as that company spells it")
 	compact := flag.String("compact", "last", "last or long")
 	keep := flag.Int("keep", 2, "recent rounds sent word for word")
-	maxTokens := flag.Int("max-tokens", 2000, "for long: summarise once what is sent is estimated above this")
+	maxTokens := flag.Int("max-tokens", 2000, "for long: summarise once what is sent passes this")
 	flag.Parse()
 	if *model == "" {
 		fmt.Fprintln(os.Stderr, "usage: step5 -provider anthropic|openai -model NAME")

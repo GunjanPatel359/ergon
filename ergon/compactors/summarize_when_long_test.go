@@ -164,6 +164,55 @@ func TestSummarizeWhenLong_WritesOnlyNowAndThen(t *testing.T) {
 	}
 }
 
+func TestSummarizeWhenLong_UsesTheRealTokenCount(t *testing.T) {
+	tests := []struct {
+		name      string
+		rounds    int
+		keep      int
+		at        int         // which message carries the count
+		usage     ergon.Usage // the count; MaxTokens is always 100
+		wantCalls int
+	}{
+		{name: "a small real count overrules a long-looking chat", rounds: 6, keep: 2, at: 11, usage: ergon.Usage{Input: 80, Output: 10}},
+		{name: "a large input summarises a short-looking chat", rounds: 3, keep: 1, at: 5, usage: ergon.Usage{Input: 110, Output: 2}, wantCalls: 1},
+		{name: "cache reads count as sent", rounds: 3, keep: 1, at: 5, usage: ergon.Usage{Input: 60, Output: 2, CacheRead: 50}, wantCalls: 1},
+		{name: "cache writes count as sent", rounds: 3, keep: 1, at: 5, usage: ergon.Usage{Input: 60, Output: 2, CacheWrite: 50}, wantCalls: 1},
+		{name: "the answer itself counts", rounds: 3, keep: 1, at: 5, usage: ergon.Usage{Input: 60, Output: 52}, wantCalls: 1},
+		{name: "messages after the counted answer are estimated", rounds: 6, keep: 2, at: 7, usage: ergon.Usage{Input: 90, Output: 5}, wantCalls: 1},
+		{name: "a short estimated tail stays under the limit", rounds: 6, keep: 2, at: 7, usage: ergon.Usage{Input: 50, Output: 5}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &writer{}
+			history := chat(tt.rounds)
+			history[tt.at].Usage = tt.usage
+			c := SummarizeWhenLong{Model: w, Keep: tt.keep, MaxTokens: 100}
+
+			if _, _, err := c.Compact(context.Background(), history, ergon.Summary{}); err != nil {
+				t.Fatal(err)
+			}
+			if len(w.asked) != tt.wantCalls {
+				t.Errorf("summary calls = %d, want %d", len(w.asked), tt.wantCalls)
+			}
+		})
+	}
+}
+
+func TestSummarizeWhenLong_TheNewestCountWins(t *testing.T) {
+	w := &writer{}
+	history := chat(6)
+	history[7].Usage = ergon.Usage{Input: 200, Output: 9} // older and bigger; must lose
+	history[11].Usage = ergon.Usage{Input: 80, Output: 10}
+	c := SummarizeWhenLong{Model: w, Keep: 2, MaxTokens: 100}
+
+	if _, _, err := c.Compact(context.Background(), history, ergon.Summary{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.asked) != 0 {
+		t.Errorf("summary calls = %d, want 0: the newest answer says 90 tokens", len(w.asked))
+	}
+}
+
 func TestSummarizeWhenLong_SummaryCarriesWhatItCost(t *testing.T) {
 	w := &writer{cost: ergon.Usage{Input: 90, Output: 8, CacheRead: 4, CacheWrite: 2}}
 	c := SummarizeWhenLong{Model: w, Keep: 1, MaxTokens: 10}
