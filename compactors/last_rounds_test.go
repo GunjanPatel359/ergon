@@ -52,3 +52,9 @@ func TestLastRounds_Compact(t *testing.T) {
 		})
 	}
 }
+
+func TestLastRounds_TailIsTwoMessagesARoundAndOneSpare(t *testing.T) {
+	if got := (LastRounds{N: 2}).Tail(); got != 5 {
+		t.Fatalf("Tail() = %d, want 5", got)
+	}
+}

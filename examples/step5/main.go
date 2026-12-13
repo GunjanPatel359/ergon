@@ -15,10 +15,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/GunjanPatel359/ergon/compactors"
 	"github.com/GunjanPatel359/ergon/ergon"
-	"github.com/GunjanPatel359/ergon/ergon/compactors"
-	"github.com/GunjanPatel359/ergon/ergon/models/anthropic"
-	"github.com/GunjanPatel359/ergon/ergon/models/openai"
+	"github.com/GunjanPatel359/ergon/models/anthropic"
+	"github.com/GunjanPatel359/ergon/models/openai"
 )
 
 func main() {

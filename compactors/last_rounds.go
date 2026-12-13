@@ -14,6 +14,7 @@ type LastRounds struct {
 }
 
 var _ ergon.Compactor = LastRounds{}
+var _ ergon.Tailer = LastRounds{}
 
 // Validate reports a setting that would make every call fail.
 func (c LastRounds) Validate() error {
@@ -21,6 +22,12 @@ func (c LastRounds) Validate() error {
 		return errors.New("compactors: LastRounds.N must be at least 1")
 	}
 	return nil
+}
+
+// Tail reports the most messages Compact can send: N rounds of two,
+// and one spare so a round cut by the window is seen whole.
+func (c LastRounds) Tail() int {
+	return 2*c.N + 1
 }
 
 // Compact returns the last N rounds. It writes no summary.

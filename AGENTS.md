@@ -1,6 +1,6 @@
 # ergon
 
-A Go-native agent framework. The Go module and all code live in `ergon/`; run `go` commands from there.
+A Go-native agent framework. `go.mod` sits at the repo root; the core package lives in `ergon/`, implementations in `compactors/`, `models/`, `storages/`.
 
 ## Agent skills
 

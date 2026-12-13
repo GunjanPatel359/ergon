@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GunjanPatel359/ergon/ergon"
@@ -93,8 +94,8 @@ func withSummary(s ergon.Summary, msgs []ergon.Message) []ergon.Message {
 // size counts the next request: the last answer's real count, plus a
 // guess for what came after it.
 func size(old ergon.Summary, messages []ergon.Message) int {
-	for i := len(messages) - 1; i >= 0; i-- {
-		u := messages[i].Usage
+	for i, message := range slices.Backward(messages) {
+		u := message.Usage
 		if u == (ergon.Usage{}) {
 			continue
 		}

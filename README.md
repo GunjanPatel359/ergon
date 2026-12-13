@@ -13,11 +13,11 @@ first, then built, so the drawing and the code always match:
 5. **Compaction** — choose what to send when a conversation gets long. *Done: last N rounds, or a summary once it gets long.*
 6. **Events** — see what is happening, and what it cost. *Done.*
 7. **Tools** — let the model do things.
+8. **Storage** — the chat survives the program stopping. *Built, in review.*
 
 ## Try it
 
 ```bash
-cd ergon                         # go.mod and all the code live here
 
 go run ./examples/step1          # no key needed: builds a ModelInput and prints it
 
@@ -35,6 +35,9 @@ go run ./examples/step5 -provider openai -model gpt-4o-mini -compact last -keep 
 go run ./examples/step5 -provider openai -model gpt-4o-mini -compact long -keep 1 -max-tokens 150   # remembers, from a summary
 
 go run ./examples/step6 -provider openai -model gpt-4o-mini -compact long -keep 1 -max-tokens 150   # shows events and tokens
+
+go run ./examples/step8 -provider openai -model gpt-4o-mini -compact long -keep 1 -max-tokens 150 -db chat.db -session demo
+# stop it, run it again: the chat carries on from the SQLite file
 ```
 
 ## Using it
@@ -99,16 +102,19 @@ for ev, err := range chat.Stream(ctx, "who made it?") {
 ## Layout
 
 ```
-ergon/                  the Go module: go.mod and all the code
+go.mod                  at the repo root
+ergon/                  the core package
   message.go            Role, Message and ModelInput
   model.go              the Model interface
   session.go            Session: a conversation that remembers
   compactor.go          the Compactor interface, and Summary
   event.go              Event, Usage and ErrCutOff
-  models/anthropic/     Claude
-  models/openai/        Chat
-  compactors/           LastRounds, SummarizeWhenLong
-  examples/             step1 to step6
+  storage.go            the Storage interface, Loaded and Tailer
+models/anthropic/       Claude
+models/openai/          Chat
+compactors/             LastRounds, SummarizeWhenLong
+storages/sqlite/        sessions in one SQLite file
+examples/               step1 to step8
 docs/                   the drawing
 ```
 
