@@ -45,6 +45,8 @@ func main() {
 		os.Exit(2)
 	}
 
+	m = ergon.Retry{Model: m} // step 9: a blip or rate limit is retried
+
 	var c ergon.Compactor
 	switch *compact {
 	case "last":

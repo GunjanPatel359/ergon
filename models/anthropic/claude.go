@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net/http"
 	"os"
 	"strings"
 
@@ -48,7 +49,7 @@ func (c Claude) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, er
 	api := c.client()
 	reply, err := api.Messages.New(ctx, p)
 	if err != nil {
-		return ergon.Message{}, fmt.Errorf("anthropic: %w", err)
+		return ergon.Message{}, classify(err)
 	}
 	return ergon.Message{Role: ergon.RoleAssistant, Text: text(reply), Usage: usage(reply.Usage)}, nil
 }
@@ -84,7 +85,7 @@ func (c Claude) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon
 			}
 		}
 		if err := stream.Err(); err != nil {
-			yield(ergon.Event{}, fmt.Errorf("anthropic: %w", err))
+			yield(ergon.Event{}, classify(err))
 			return
 		}
 		if !finished {
@@ -151,4 +152,20 @@ func text(reply *sdk.Message) string {
 		}
 	}
 	return b.String()
+}
+
+// classify wraps an API failure, marking it transient when a retry could work.
+func classify(err error) error {
+	err = fmt.Errorf("anthropic: %w", err)
+	var api *sdk.Error
+	if errors.As(err, &api) {
+		if api.StatusCode == http.StatusRequestTimeout || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= http.StatusInternalServerError {
+			return ergon.Transient(err)
+		}
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ergon.Transient(err) // the request never got an answer
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net/http"
 	"os"
 
 	sdk "github.com/openai/openai-go/v3"
@@ -44,7 +45,7 @@ func (c Chat) Ask(ctx context.Context, in ergon.ModelInput) (ergon.Message, erro
 	api := c.client()
 	reply, err := api.Chat.Completions.New(ctx, p)
 	if err != nil {
-		return ergon.Message{}, fmt.Errorf("openai: %w", err)
+		return ergon.Message{}, classify(err)
 	}
 	if len(reply.Choices) == 0 {
 		return ergon.Message{}, errors.New("openai: the reply had no answer in it")
@@ -86,7 +87,7 @@ func (c Chat) Stream(ctx context.Context, in ergon.ModelInput) iter.Seq2[ergon.E
 			}
 		}
 		if err := stream.Err(); err != nil {
-			yield(ergon.Event{}, fmt.Errorf("openai: %w", err))
+			yield(ergon.Event{}, classify(err))
 			return
 		}
 		if !finished {
@@ -143,4 +144,20 @@ func usage(u sdk.CompletionUsage) ergon.Usage {
 		CacheRead:  read,
 		CacheWrite: written,
 	}
+}
+
+// classify wraps an API failure, marking it transient when a retry could work.
+func classify(err error) error {
+	err = fmt.Errorf("openai: %w", err)
+	var api *sdk.Error
+	if errors.As(err, &api) {
+		if api.StatusCode == http.StatusRequestTimeout || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= http.StatusInternalServerError {
+			return ergon.Transient(err)
+		}
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ergon.Transient(err) // the request never got an answer
 }

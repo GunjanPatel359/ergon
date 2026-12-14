@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/GunjanPatel359/ergon/ergon"
+	sdk "github.com/anthropics/anthropic-sdk-go"
 )
 
 const reply = `{"id":"msg_1","type":"message","role":"assistant","model":"m",
@@ -234,5 +235,35 @@ func TestValidateAcceptsAKeyFromTheEnvironment(t *testing.T) {
 
 	if err := (Claude{ID: "claude-test"}).Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClassify(t *testing.T) {
+	tests := []struct {
+		name      string
+		err       error
+		transient bool
+	}{
+		{name: "rate limited", err: &sdk.Error{StatusCode: 429}, transient: true},
+		{name: "request timed out", err: &sdk.Error{StatusCode: 408}, transient: true},
+		{name: "server broke", err: &sdk.Error{StatusCode: 500}, transient: true},
+		{name: "overloaded", err: &sdk.Error{StatusCode: 529}, transient: true},
+		{name: "a bad request is our fault", err: &sdk.Error{StatusCode: 400}},
+		{name: "a bad key will not heal", err: &sdk.Error{StatusCode: 401}},
+		{name: "an unknown model will not heal", err: &sdk.Error{StatusCode: 404}},
+		{name: "giving up is not an outage", err: context.Canceled},
+		{name: "a deadline is not an outage", err: context.DeadlineExceeded},
+		{name: "the network not answering may heal", err: errors.New("connection refused"), transient: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := classify(tt.err)
+			if ergon.IsTransient(got) != tt.transient {
+				t.Fatalf("IsTransient = %v, want %v", ergon.IsTransient(got), tt.transient)
+			}
+			if !errors.Is(got, tt.err) {
+				t.Fatal("the wrap must not hide the error")
+			}
+		})
 	}
 }

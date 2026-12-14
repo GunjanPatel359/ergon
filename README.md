@@ -13,7 +13,8 @@ first, then built, so the drawing and the code always match:
 5. **Compaction** — choose what to send when a conversation gets long. *Done: last N rounds, or a summary once it gets long.*
 6. **Events** — see what is happening, and what it cost. *Done.*
 7. **Tools** — let the model do things.
-8. **Storage** — the chat survives the program stopping. *Built, in review.*
+8. **Storage** — the chat survives the program stopping. *Done.*
+9. **Retries** — a rate limit or a network blip no longer kills the question. *Built, in review.*
 
 ## Try it
 
