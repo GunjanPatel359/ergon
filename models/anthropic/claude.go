@@ -21,10 +21,12 @@ const DefaultMaxTokens = 8192
 
 // Claude is one Claude model and its settings.
 type Claude struct {
-	ID        string // model name
-	MaxTokens int    // zero means DefaultMaxTokens
-	APIKey    string // empty reads ANTHROPIC_API_KEY
-	BaseURL   string // empty means Anthropic's servers
+	ID          string   // model name
+	MaxTokens   int      // zero means DefaultMaxTokens
+	Temperature *float64 // nil means Anthropic's default; 0 to 1
+	Cache       bool     // reuse the prompt across questions: writes cost a quarter more, reads a tenth
+	APIKey      string   // empty reads ANTHROPIC_API_KEY
+	BaseURL     string   // empty means Anthropic's servers
 }
 
 var _ ergon.Model = Claude{}
@@ -36,6 +38,9 @@ func (c Claude) Validate() error {
 	}
 	if c.APIKey == "" && c.BaseURL == "" && os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" {
 		return errors.New("anthropic: no API key: set ANTHROPIC_API_KEY or Claude.APIKey")
+	}
+	if c.Temperature != nil && (*c.Temperature < 0 || *c.Temperature > 1) {
+		return errors.New("anthropic: Claude.Temperature must be between 0 and 1")
 	}
 	return nil
 }
@@ -116,8 +121,15 @@ func (c Claude) params(in ergon.ModelInput) (sdk.MessageNewParams, error) {
 	if c.MaxTokens > 0 {
 		p.MaxTokens = int64(c.MaxTokens)
 	}
+	if c.Temperature != nil {
+		p.Temperature = sdk.Float(*c.Temperature)
+	}
 	if in.System != "" {
-		p.System = []sdk.TextBlockParam{{Text: in.System}}
+		block := sdk.TextBlockParam{Text: in.System}
+		if c.Cache {
+			block.CacheControl = sdk.NewCacheControlEphemeralParam()
+		}
+		p.System = []sdk.TextBlockParam{block}
 	}
 	for _, m := range in.Messages {
 		block := sdk.NewTextBlock(m.Text)
@@ -129,6 +141,11 @@ func (c Claude) params(in ergon.ModelInput) (sdk.MessageNewParams, error) {
 		default:
 			return p, fmt.Errorf("anthropic: unknown role %q", m.Role)
 		}
+	}
+	if c.Cache && len(p.Messages) > 0 {
+		// marking the newest message makes the whole prefix reusable
+		last := p.Messages[len(p.Messages)-1].Content
+		last[len(last)-1].OfText.CacheControl = sdk.NewCacheControlEphemeralParam()
 	}
 	return p, nil
 }

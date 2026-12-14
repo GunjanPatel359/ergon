@@ -15,6 +15,7 @@ first, then built, so the drawing and the code always match:
 7. **Tools** — let the model do things.
 8. **Storage** — the chat survives the program stopping. *Done.*
 9. **Retries** — a rate limit or a network blip no longer kills the question. *Built, in review.*
+10. **Caching and small hardenings** — Claude reuses the prompt across questions; Temperature; one question at a time. *Built, in review.*
 
 ## Try it
 

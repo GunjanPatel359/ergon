@@ -6,7 +6,10 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
+
+var errBusy = errors.New("ergon: the Session is already answering a question")
 
 // Session is one conversation with a Model. Ask one question at a time.
 type Session struct {
@@ -21,6 +24,7 @@ type Session struct {
 	summary Summary
 	usage   Usage
 	loaded  bool
+	busy    atomic.Bool // one question at a time
 }
 
 // Messages returns a copy of the loaded part of the conversation.
@@ -40,6 +44,10 @@ func (s *Session) Usage() Usage {
 
 // Ask sends the question and waits for the whole answer.
 func (s *Session) Ask(ctx context.Context, text string) (Message, error) {
+	if !s.busy.CompareAndSwap(false, true) {
+		return Message{}, errBusy
+	}
+	defer s.busy.Store(false)
 	in, err := s.input(ctx, text)
 	if err != nil {
 		return Message{}, err
@@ -57,6 +65,11 @@ func (s *Session) Ask(ctx context.Context, text string) (Message, error) {
 // Stream is Ask, but reports events as they happen.
 func (s *Session) Stream(ctx context.Context, text string) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
+		if !s.busy.CompareAndSwap(false, true) {
+			yield(Event{}, errBusy)
+			return
+		}
+		defer s.busy.Store(false)
 		if !yield(Event{Kind: EventStarted}, nil) {
 			return
 		}

@@ -26,6 +26,7 @@ func main() {
 	compact := flag.String("compact", "last", "last or long")
 	keep := flag.Int("keep", 2, "recent rounds sent word for word")
 	maxTokens := flag.Int("max-tokens", 2000, "for long: summarise once what is sent passes this")
+	cache := flag.Bool("cache", true, "anthropic only: reuse the prompt across questions")
 	db := flag.String("db", "ergon.db", "the SQLite file that keeps the chat across runs")
 	session := flag.String("session", "chat-1", "which conversation in the file to continue")
 	flag.Parse()
@@ -37,7 +38,7 @@ func main() {
 	var m ergon.Model
 	switch *name {
 	case "anthropic":
-		m = anthropic.Claude{ID: *model, MaxTokens: 1024}
+		m = anthropic.Claude{ID: *model, MaxTokens: 1024, Cache: *cache}
 	case "openai":
 		m = openai.Chat{ID: *model, MaxTokens: 1024}
 	default:

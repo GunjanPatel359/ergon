@@ -266,3 +266,24 @@ func TestClassify(t *testing.T) {
 		})
 	}
 }
+
+func TestAskSendsTheTemperatureEvenAtZero(t *testing.T) {
+	c, sent := fakeOpenAI(t, 200, reply)
+	temp := 0.0
+	c.Temperature = &temp
+	if _, err := c.Ask(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := (*sent)["temperature"]; !ok || got != 0.0 {
+		t.Fatalf("temperature = %v (present %v), want 0", got, ok)
+	}
+}
+
+func TestValidateRejectsATemperatureOutOfRange(t *testing.T) {
+	for _, temp := range []float64{-0.1, 2.1} {
+		c := Chat{ID: "m", APIKey: "k", Temperature: &temp}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("Temperature %v must be refused", temp)
+		}
+	}
+}

@@ -267,3 +267,42 @@ func TestClassify(t *testing.T) {
 		})
 	}
 }
+
+func TestAskWithCacheMarksSystemAndTheNewestMessage(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+	c.Cache = true
+	if _, err := c.Ask(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(*sent)
+	want := `{"max_tokens":100,"messages":[` +
+		`{"content":[{"text":"what is Go?","type":"text"}],"role":"user"},` +
+		`{"content":[{"text":"A language.","type":"text"}],"role":"assistant"},` +
+		`{"content":[{"cache_control":{"type":"ephemeral"},"text":"who made it?","type":"text"}],"role":"user"}],` +
+		`"model":"claude-test",` +
+		`"system":[{"cache_control":{"type":"ephemeral"},"text":"You are helpful.","type":"text"}]}`
+	if string(got) != want {
+		t.Fatalf("sent\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestAskSendsTheTemperatureEvenAtZero(t *testing.T) {
+	c, sent := fakeClaude(t, 200, reply)
+	temp := 0.0
+	c.Temperature = &temp
+	if _, err := c.Ask(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := (*sent)["temperature"]; !ok || got != 0.0 {
+		t.Fatalf("temperature = %v (present %v), want 0", got, ok)
+	}
+}
+
+func TestValidateRejectsATemperatureOutOfRange(t *testing.T) {
+	for _, temp := range []float64{-0.1, 1.1} {
+		c := Claude{ID: "m", APIKey: "k", Temperature: &temp}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("Temperature %v must be refused", temp)
+		}
+	}
+}

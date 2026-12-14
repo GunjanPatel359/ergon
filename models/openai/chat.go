@@ -17,10 +17,11 @@ import (
 
 // Chat is one OpenAI chat model and its settings.
 type Chat struct {
-	ID        string // model name
-	MaxTokens int    // zero means OpenAI's default
-	APIKey    string // empty reads OPENAI_API_KEY
-	BaseURL   string // empty means OpenAI's servers
+	ID          string   // model name
+	MaxTokens   int      // zero means OpenAI's default
+	Temperature *float64 // nil means OpenAI's default; 0 to 2
+	APIKey      string   // empty reads OPENAI_API_KEY
+	BaseURL     string   // empty means OpenAI's servers
 }
 
 var _ ergon.Model = Chat{}
@@ -32,6 +33,9 @@ func (c Chat) Validate() error {
 	}
 	if c.APIKey == "" && c.BaseURL == "" && os.Getenv("OPENAI_API_KEY") == "" {
 		return errors.New("openai: no API key: set OPENAI_API_KEY or Chat.APIKey")
+	}
+	if c.Temperature != nil && (*c.Temperature < 0 || *c.Temperature > 2) {
+		return errors.New("openai: Chat.Temperature must be between 0 and 2")
 	}
 	return nil
 }
@@ -117,6 +121,9 @@ func (c Chat) params(in ergon.ModelInput) (sdk.ChatCompletionNewParams, error) {
 	p := sdk.ChatCompletionNewParams{Model: c.ID}
 	if c.MaxTokens > 0 {
 		p.MaxCompletionTokens = sdk.Int(int64(c.MaxTokens))
+	}
+	if c.Temperature != nil {
+		p.Temperature = sdk.Float(*c.Temperature)
 	}
 	if in.System != "" {
 		p.Messages = append(p.Messages, sdk.SystemMessage(in.System))
