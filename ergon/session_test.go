@@ -491,3 +491,53 @@ func TestStoppingAtAnyEventLeavesNothingRemembered(t *testing.T) {
 		}
 	}
 }
+
+// reentrant answers, but first tries to use its own Session again.
+type reentrant struct {
+	s         *Session
+	askErr    error
+	streamErr error
+}
+
+func (m *reentrant) Ask(ctx context.Context, _ ModelInput) (Message, error) {
+	_, m.askErr = m.s.Ask(ctx, "again")
+	for _, err := range m.s.Stream(ctx, "again") {
+		m.streamErr = err
+	}
+	return a1, nil
+}
+
+func (m *reentrant) Stream(ctx context.Context, in ModelInput) iter.Seq2[Event, error] {
+	return func(yield func(Event, error) bool) {
+		msg, _ := m.Ask(ctx, in)
+		if !yield(Event{Kind: EventText, Text: msg.Text}, nil) {
+			return
+		}
+		yield(Event{Kind: EventDone, Usage: cost}, nil)
+	}
+}
+
+func TestASecondQuestionWhileOneRunsIsRefused(t *testing.T) {
+	m := &reentrant{}
+	s := &Session{Model: m}
+	m.s = s
+	if _, err := s.Ask(context.Background(), q1.Text); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(m.askErr, errBusy) || !errors.Is(m.streamErr, errBusy) {
+		t.Fatalf("inner Ask %v, inner Stream %v: both must be refused", m.askErr, m.streamErr)
+	}
+	if _, err := s.Ask(context.Background(), q2.Text); err != nil {
+		t.Fatalf("the session must be free again: %v", err)
+	}
+}
+
+func TestStreamHoldsTheSessionWhileItRuns(t *testing.T) {
+	m := &reentrant{}
+	s := &Session{Model: m}
+	m.s = s
+	kinds(t, s.Stream(context.Background(), q1.Text))
+	if !errors.Is(m.askErr, errBusy) || !errors.Is(m.streamErr, errBusy) {
+		t.Fatalf("inner Ask %v, inner Stream %v: both must be refused", m.askErr, m.streamErr)
+	}
+}

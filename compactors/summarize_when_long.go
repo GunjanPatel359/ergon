@@ -26,7 +26,8 @@ Write the new summary: everything from the summary so far, plus what the newest 
 - Never drop a name, fact, decision or earlier question because it is old.
 - List the user's questions in the order they were asked, one short line each.
 - Record what was answered in a few words, not the full answer.
-Reply with the summary text only. No heading, no label, no comments about the conversation.`
+Reply with the summary text only, starting straight with the first fact.
+Never write a heading or a label line such as "Summary:", "User's questions:" or "Answered:".`
 
 // Validate reports a setting that would make every call fail.
 func (c SummarizeWhenLong) Validate() error {
